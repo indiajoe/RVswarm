@@ -28,8 +28,20 @@ class BudgetExceeded(RuntimeError):
     pass
 
 
+class AccountExhausted(BudgetExceeded):
+    """The API refused a request because the account has no credit left or reached a spend limit
+    set in the Console. A BudgetExceeded, so every phase stops on it and work in progress (an
+    implementation, say) is resumed instead of being recorded as failed."""
+
+
 class Refused(RuntimeError):
     pass
+
+
+def _out_of_credit(e: anthropic.APIStatusError) -> bool:
+    # HTTP 400 "Your credit balance is too low to access the Anthropic API. ..."
+    text = f"{e} {getattr(e, 'api_message', '') or ''}".lower()
+    return e.status_code in (400, 402, 403) and ("credit balance" in text or "usage limit" in text)
 
 
 class Ledger:
@@ -45,7 +57,13 @@ class Ledger:
 
     def add(self, model: str, usage, role: str, tag: str, cycle: int, batch: bool = False) -> float:
         g = lambda k: int(getattr(usage, k, 0) or 0)
-        p = self.pricing.get(model, {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0})
+        p = self.pricing.get(model)
+        if not isinstance(p, dict):
+            # a model missing from the price table (a server-side fallback, say) is priced at the
+            # dearest listed rates, so that the spending cap never undercounts
+            listed = [v for v in self.pricing.values() if isinstance(v, dict)]
+            p = {k: max(float(v.get(k, 0)) for v in listed)
+                 for k in ("input", "output", "cache_read", "cache_write", "cache_write_1h")}
         cc = getattr(usage, "cache_creation", None)          # split of cache writes by lifetime
         w1h = int(getattr(cc, "ephemeral_1h_input_tokens", 0) or 0) if cc is not None else 0
         w1h = min(w1h, g("cache_creation_input_tokens"))
@@ -133,6 +151,8 @@ class LLM:
                 print(f"  rate limited ({tag}); sleeping {wait:.0f}s", flush=True)
                 time.sleep(wait)
             except anthropic.APIStatusError as e:
+                if _out_of_credit(e):
+                    raise AccountExhausted(f"the API refused {tag}: {e}") from e
                 if e.status_code >= 500 or e.status_code == 409:
                     time.sleep(min(600, 20 * 2 ** attempt))
                 else:
@@ -209,7 +229,12 @@ class LLM:
         else:
             reqs = [{"custom_id": cid, "params": self._params(role, system, items[k], schema)}
                     for cid, k in ids.items()]
-            b = self.client.messages.batches.create(requests=reqs)
+            try:
+                b = self.client.messages.batches.create(requests=reqs)
+            except anthropic.APIStatusError as e:
+                if _out_of_credit(e):
+                    raise AccountExhausted(f"the API refused batch {phase_tag}: {e}") from e
+                raise
             rec = {"batch_id": b.id, "ids": ids, "created": time.time()}
             rec_file.write_text(json.dumps(rec))
             print(f"  batch {b.id} submitted for {phase_tag} ({len(reqs)} requests)", flush=True)
@@ -222,8 +247,11 @@ class LLM:
             if time.time() > deadline:
                 raise RuntimeError(f"batch {rec['batch_id']} did not finish in time; re-run to resume")
             time.sleep(self.cfg["api"]["batch_poll_seconds"])
+        # A run stopped during the live retries below (at the spending cap, say) reads these results
+        # again when it resumes; they are written to the ledger only the first time.
+        already = rec.get("ledgered", False)
         out, redo = {}, []
-        for res in self.client.messages.batches.results(rec["batch_id"]):
+        for res in list(self.client.messages.batches.results(rec["batch_id"])):
             k = ids.get(res.custom_id)
             if k is None or k not in items:
                 continue
@@ -231,7 +259,8 @@ class LLM:
                 redo.append(k)
                 continue
             msg = res.result.message
-            self.ledger.add(msg.model, msg.usage, role, f"{phase_tag}:{k}", self.cycle, batch=True)
+            if not already:
+                self.ledger.add(msg.model, msg.usage, role, f"{phase_tag}:{k}", self.cycle, batch=True)
             if msg.stop_reason in ("refusal", "max_tokens"):
                 redo.append(k)
                 continue
@@ -239,6 +268,9 @@ class LLM:
                 out[k] = self._finish(_text(msg), schema, k)
             except ValueError:
                 redo.append(k)
+        if not already:
+            rec["ledgered"] = True
+            rec_file.write_text(json.dumps(rec))
         for k in redo:                                   # live retry (with fallbacks, larger limit)
             try:
                 out[k] = self.call(role, system, items[k], schema, tag=f"{phase_tag}:{k}#live")

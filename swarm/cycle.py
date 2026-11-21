@@ -41,7 +41,7 @@ from harness import config as hconfig
 from harness import promote
 
 from . import prompts, registry
-from .llm import LLM, BudgetExceeded, Refused
+from .llm import LLM, AccountExhausted, BudgetExceeded, Refused
 from .tools import ROOT, WORKSPACE, Toolset, run_toy, toy_fingerprint
 
 STATE = ROOT / "state"
@@ -1405,8 +1405,13 @@ def _run_or_loop(a) -> None:
                     raise
                 log(f"PAUSED: {e}. Resuming when the calendar month changes (or raise the limit).")
                 time.sleep(6 * 3600)
+    except AccountExhausted as e:
+        log(f"STOPPED: {e}. State is saved; add credit to the account (Claude Console, Billing) and "
+            "re-run the same command to continue.")
+        sys.exit(2)
     except BudgetExceeded as e:
-        log(f"STOPPED: {e}. State is saved; raise the limit in config/swarm.yaml and re-run to continue.")
+        where = os.environ.get("RVSWARM_SWARM_OVERLAY") or "config/swarm.yaml"
+        log(f"STOPPED: {e}. State is saved; raise the limit in {where} and re-run to continue.")
         sys.exit(2)
     except (anthropic.AuthenticationError, anthropic.PermissionDeniedError) as e:
         log(f"STOPPED: the API rejected the credentials or the account limit was reached ({e}). "

@@ -15,18 +15,28 @@
 #     Delete workspace/literature/INDEX.md before the run to have the librarian work on the two
 #     topics below as well (it adds to the existing cards; about 15 USD, 25 min).
 # Everything else is as in the first trial. Implementation runs with the full-run settings
-# of config/swarm.yaml (70 turns, 4 repair rounds, numerical analyst, performance engineer).
+# of config/swarm.yaml (70 turns, 4 repair rounds, numerical analyst, performance engineer),
+# except that the five implementations run one after another (api.max_concurrency below).
 # =============================================================================
 budget:
-  # Expected spending about 160 USD (5 implementations at 16 to 35 USD each make most of it).
-  # The cap is checked BEFORE each call or batch, so work in flight can overshoot by a few
-  # dollars. Keep it below what the account holds, with auto-reload off.
-  usd_per_cycle: 270
-  usd_per_month: 270
-  usd_total: 270
+  # The account held 192.17 USD on 2026-11-21, so the cap is 180. It is checked BEFORE each
+  # call or batch: calls already running when it trips still finish and are billed (trial 1:
+  # an implementer turn costs 0.25 USD typically, 2.70 at most). Keep it below what the
+  # account holds, with auto-reload off.
+  # Expected spending, scaled from the first trial's per-call costs: the debate 30 to 65 USD;
+  # one implementation about 22 USD if it passes review at once, about 60 with one repair round
+  # and the optimisation pass, more with further rounds. Most likely 200 to 300 USD in all, so
+  # the run will probably stop at this cap during the implementations. Then add credit, raise
+  # the three numbers and run the same command again: it continues where it stopped. The
+  # implementation that was cut off starts over.
+  usd_per_cycle: 180
+  usd_per_month: 180
+  usd_total: 180
 
 api:
   use_batches: true          # as in the real run (half price); false = faster, twice the price
+  max_concurrency: 1         # full run: 6. One implementation at a time, so that a stop at the cap
+                             # cuts off at most one of them; the cost of each does not change.
 
 cycle:
   debate_rounds: 2           # full run: 5 (as in the first trial, so the two trials compare)

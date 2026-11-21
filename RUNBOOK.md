@@ -467,7 +467,8 @@ scores the RMS of the corrected RVs against a constant.
 ### 6.0 Short trial runs: measure the API cost under a hard cap
 
 A trial runs **one complete cycle at reduced scale**, with an overlay on
-`config/swarm.yaml` and a spending cap of 270 USD. It needs the API key and the
+`config/swarm.yaml` and a spending cap (270 USD in the first trial, 180 USD in the
+second). It needs the API key and the
 orchestrator host only: no cluster, no data store. Evaluation tickets are written but
 nothing has to be submitted.
 
@@ -478,8 +479,9 @@ nothing has to be submitted.
 | ideas implemented | 3 + 1 reference reproduction | 5 | 12 (+ 6 reproductions in cycle 1) |
 | literature | built: 2 topics, 15 librarian turns | the curated library (section 6.4) | the curated library; refreshed every 6th cycle (8 topics, 40 turns) |
 | implementer turns, repair rounds | 45, 2 (the limits then) | 70, 4 | 70, 4 |
+| implementations running at once | 4 (all) | 1 | up to 6 |
 | numerical analyst, performance engineer, 1-hour cache | not yet written | yes | yes |
-| spending cap (USD) | 270 | 270 | 1 200 per cycle |
+| spending cap (USD) | 270 | 180 (the account held 192.17) | 1 200 per cycle |
 
 Each kind of call runs at full size, so its cost per unit carries over to the full run.
 The first trial is kept read-only in `trials/trial1_2026-11-15/`; its cost report is
@@ -497,15 +499,18 @@ the first trial the swarm was reset with
 starts from there:
 
 ```bash
+tmux new -s trial2           # first; export inside the session (see below)
 cd /path/to/rvswarm
 export ANTHROPIC_API_KEY=sk-ant-...
 export RVSWARM_SWARM_OVERLAY=config/trial2.yaml
 
-bin/swarm.sh status          # must print cycle 1 and limits of 270: the overlay is active
-tmux new -s trial2
+bin/swarm.sh status          # must print cycle 1 and limits of 180: the overlay is active
 bin/swarm.sh run 2>&1 | tee -a state/trial.log     # ONE cycle, then exits
 ```
 
+Export the variables inside the tmux session and check `status` there: a tmux server that
+is already running does not pass on variables exported in the shell that opens a new
+session, and without the overlay the run would use the full configuration and its limits.
 Use `run`, not `loop`: `loop` would wait for cluster results and start a second cycle.
 While it runs, and afterwards, from another shell (with the same `RVSWARM_SWARM_OVERLAY`):
 
@@ -517,18 +522,25 @@ bin/swarm.sh costs --ledger trials/trial1_2026-11-15/state/ledger.jsonl    # the
 
 Things to know:
 
-* **The cap.** The limit is checked before each call or batch, so work in flight can
-  overshoot by a few dollars; that is why the cap is 270, not 300. Keep it below what
-  the account holds. The ledger is a local estimate from the price table in
+* **The cap.** The limit is checked before each call or batch, so calls already running
+  when it trips still finish and are billed: a few dollars (in the first trial an
+  implementer turn cost 0.25 USD typically and 2.70 at most). Set it about 5 % below what
+  the account holds: 180 for the 192 USD there on 2026-11-21. The ledger is a local estimate from the price table in
   `config/swarm.yaml`. The Console usage page is authoritative, and the account balance
   is the real backstop: make sure auto-reload of credits is off in the Console.
-* **If the cap is reached** the run stops cleanly (`STOPPED: usd_total reached`) and
-  `costs` still reports everything spent up to then.
+* **If the cap is reached** the run stops cleanly (`STOPPED: usd_per_cycle reached`, or
+  whichever limit tripped) and `costs` still reports everything spent up to then. To
+  continue: add credit, raise the three `budget` numbers in `config/trial2.yaml`, and run
+  the same command; it resumes at the phase where it stopped. An implementation cut off by
+  the stop starts over (its partial cost stays in the ledger under the same algorithm),
+  which is why the second trial implements one algorithm at a time. If the account runs
+  out before the cap is reached, the API refuses the next request and the run stops the
+  same way (`STOPPED: the API refused ...`), to be resumed after adding credit.
 * **Duration.** Single-shot phases go through the Batches API (half price). A batch
   usually returns within an hour but can take up to a day, and a trial submits seven or
   eight of them in sequence. The first trial took 6 h 32 min; the second has more
-  requests per batch and five implementations with up to four repair rounds each, so
-  expect longer. For an answer within hours set `api.use_batches: false` in the overlay;
+  requests per batch and five implementations, one after another, with up to four repair
+  rounds each, so expect longer. For an answer within hours set `api.use_batches: false` in the overlay;
   then halve the reported cost of the propose, critique, revise, moderate, classify and
   seminar rows when you extrapolate.
 * **It can be interrupted.** Kill it and run the same command again: it resumes at the
@@ -991,7 +1003,8 @@ queries its value erodes; and the ten-centimetre criterion is evaluated on the S
 ### 11.1 Mechanisms
 
 * Every API response is priced into `state/ledger.jsonl` using the table in
-  `config/swarm.yaml` (`pricing:`, checked against the published prices on 2026-11-15).
+  `config/swarm.yaml` (`pricing:`, checked against the published prices on 2026-11-21;
+  a model missing from the table is counted at the dearest listed rates).
   Web searches by the librarian are included. `bin/swarm.sh costs` prints tokens and
   spending per kind of call and per unit of work, the all-in cost of each implemented
   algorithm, and the totals; `--ledger FILE` reads another ledger, for example an
@@ -999,7 +1012,10 @@ queries its value erodes; and the ten-centimetre criterion is evaluated on the S
 * Three hard limits per swarm: `budget.usd_per_cycle`, `usd_per_month`, `usd_total`. At
   the monthly limit the swarm pauses until the next calendar month; at the others it
   stops cleanly and can be resumed after you raise the limit. A limit is checked before
-  each call or batch, so work in flight can overshoot by a few dollars.
+  each call or batch, so work in flight can overshoot by a few dollars. If the API refuses
+  a request because the account has no credit left, the swarm stops the same way and
+  resumes when re-run after credit is added. Work cut off by a stop is redone on resume:
+  a phase's batch is picked up where it was, an implementation starts over.
 * The ledger is a local estimate. The Console usage page is authoritative.
 * Single-shot phases (propose, critique, revise, moderate, post-mortem, classify,
   seminar) go through the Message Batches API at half price when
