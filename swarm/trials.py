@@ -8,8 +8,10 @@
 2. Compares every copied file with its original and stops if any differs; nothing is reset then.
 3. Makes the copy read-only. To delete it later: chmod -R u+w trials/NAME && rm -rf trials/NAME
 4. With --reset: empties state/ and workspace/ and runs `init`, so the next `bin/swarm.sh run`
-   starts at cycle 1 with no ledger, proposals, notebooks or algorithms. workspace/docs is kept,
-   and workspace/literature too with --keep-literature (cycle 1 then skips the literature build).
+   starts at cycle 1 with no ledger, proposals, notebooks or algorithms. workspace/docs is kept.
+   Files the repository itself holds in workspace/ (the curated literature library) come back as
+   committed; with --keep-literature the library is kept as it is instead, including cards the
+   librarian added since. Cycle 1 skips the literature build whenever literature/INDEX.md exists.
 
 The harness's caches (state/run_cache, state/reduction_cache) are neither copied nor removed: they
 are keyed by code and data, stay valid, and can be large. Stop the orchestrator first; this command
@@ -224,6 +226,13 @@ def archive(name: str, reset: bool = False, keep_literature: bool = False) -> No
         gone_s, gone_w = _empty(STATE, KEEP_IN_STATE), _empty(WORKSPACE, keep_ws)
         print(f"reset: removed state/{{{','.join(gone_s)}}} and workspace/{{{','.join(gone_w)}}}; "
               f"kept workspace/{{{','.join(sorted(keep_ws))}}}")
+        # what the repository itself holds there (the curated literature library) comes back as committed
+        restored = [n for n in gone_w if _git("ls-files", f"workspace/{n}")]
+        for n in restored:
+            _git("checkout", "--", f"workspace/{n}")
+        if restored:
+            print(f"restored from git as committed: workspace/{{{','.join(restored)}}}")
         init()
         print("The next `bin/swarm.sh run` starts cycle 1"
-              + (" and skips the literature build (the library was kept)." if keep_literature else "."))
+              + (" and skips the literature build (a library is in place)."
+                 if (WORKSPACE / "literature" / "INDEX.md").exists() else " with the literature build."))

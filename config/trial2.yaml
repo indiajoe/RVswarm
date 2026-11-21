@@ -10,9 +10,10 @@
 # Compared with the first trial (config/trial.yaml, kept in trials/trial1_2026-11-15/):
 #   * 10 proposers instead of 4, and the moderators select 5 ideas instead of 3;
 #   * no reference reproduction, so exactly the 5 selected ideas are implemented;
-#   * no literature build: the first trial's library is reused (the swarm was reset with
-#     `bin/swarm.sh archive trial1_2026-11-15 --reset --keep-literature`). Delete
-#     workspace/literature/ before the run to have it built again (about 15 USD, 25 min).
+#   * no literature build: the curated library in workspace/literature/ is used (the first
+#     trial's 28 cards plus 29 added on 2026-11-21 for the other six topics; RUNBOOK 6.4).
+#     Delete workspace/literature/INDEX.md before the run to have the librarian work on the two
+#     topics below as well (it adds to the existing cards; about 15 USD, 25 min).
 # Everything else is as in the first trial. Implementation runs with the full-run settings
 # of config/swarm.yaml (70 turns, 4 repair rounds, numerical analyst, performance engineer).
 # =============================================================================
@@ -54,7 +55,7 @@ proposer_slots:
 # none: the moderators' 5 are the only implementations (the first trial had one reproduction)
 bootstrap_reproductions: []
 
-# used only if workspace/literature/ is deleted before the run: the same build as the first trial
+# used only if workspace/literature/INDEX.md is deleted before the run: the same build as the first trial
 literature:
   max_tool_turns: 15
   topics:

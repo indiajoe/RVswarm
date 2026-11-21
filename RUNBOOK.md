@@ -80,7 +80,7 @@ a result directory (`workspace/results/<id>/<stage>_NN/`).
 | `baselines/` | 3 reference algorithms + 4 canary cheaters | fixed code |
 | `swarm/` | orchestrator: `cycle.py`, `llm.py`, `prompts.py`, `registry.py`, `tools.py`; `transfer.py` (timing, moving between swarms); `trials.py` (archiving a trial) | fixed code |
 | `workspace/docs/` | problem brief, data description, algorithm interface (what agents are told) | you |
-| `workspace/literature/` | method cards with citations | librarian agent |
+| `workspace/literature/` | method cards with citations: a curated library of 57 cards is kept in git (section 6.4) | librarian agent; the curated cards by the humans |
 | `workspace/proposals/cNNN/<id>/` | `PROPOSAL.md`, per round `CRITIQUE_rN_<skeptic>.md` and `DRAFT_rN.md`, final `SPEC.md`; `../DEBATE_SUMMARY.md` | proposers, skeptics |
 | `workspace/selected/cNNN_SELECTION.md` | what was chosen, why, quota ledger, redirects | moderators + rule |
 | `workspace/algorithms/<id>/` | `SPEC.md`, `algorithm.py`, `algorithm.yaml`, `IMPLEMENTATION_NOTES.md`, `REVIEW.md`; optional `reduction/` (a preliminary reduction step, section 10.2) | implementers, reviewer; a reused `reduction/` is copied in by the orchestrator |
@@ -178,7 +178,8 @@ The defaults are reasonable; the ones worth a conscious decision:
 The project runs **three swarms that never see each other**. Each is a separate copy of
 this repository with its own `workspace/`, `state/`, harness secret (so its own hidden
 planets), data store and **its own curated set of about 500 spectra**. Nothing is shared
-except the code they started from, the API account and the cluster allocation. If two
+except the code and the curated literature library they started from (section 6.4), the
+API account and the cluster allocation. If two
 swarms arrive at the same kind of method on different data, that is far stronger
 evidence than one swarm's leaderboard.
 
@@ -475,7 +476,7 @@ nothing has to be submitted.
 | proposers | 4 | 10 | 24 |
 | debate rounds | 2 | 2 | 5 |
 | ideas implemented | 3 + 1 reference reproduction | 5 | 12 (+ 6 reproductions in cycle 1) |
-| literature | built: 2 topics, 15 librarian turns | the first trial's library, reused | 8 topics, 40 turns |
+| literature | built: 2 topics, 15 librarian turns | the curated library (section 6.4) | the curated library; refreshed every 6th cycle (8 topics, 40 turns) |
 | implementer turns, repair rounds | 45, 2 (the limits then) | 70, 4 | 70, 4 |
 | numerical analyst, performance engineer, 1-hour cache | not yet written | yes | yes |
 | spending cap (USD) | 270 | 270 | 1 200 per cycle |
@@ -487,8 +488,10 @@ The first trial is kept read-only in `trials/trial1_2026-11-15/`; its cost repor
 **Starting from a clean swarm.** `bin/swarm.sh archive NAME --reset` copies `workspace/`
 and `state/` into `trials/NAME/`, checks every copied file against its original, makes
 the copy read-only, and only then empties `workspace/` and `state/` and runs `init`, so
-that the next run is cycle 1 again. With `--keep-literature` the literature library stays
-and cycle 1 skips the literature build. Without `--reset` it only makes the copy. After
+that the next run is cycle 1 again. The literature library returns to the curated version
+in git; with `--keep-literature` it stays as it is, including cards the librarian added
+since. Cycle 1 skips the literature build whenever a library is in place. Without
+`--reset` it only makes the copy. After
 the first trial the swarm was reset with
 `bin/swarm.sh archive trial1_2026-11-15 --reset --keep-literature`; the second trial
 starts from there:
@@ -545,7 +548,7 @@ all its passes and rounds) and the all-in cost of each implemented algorithm. Mu
 the number of units in a full cycle: 24 proposals; up to 24 x 3 critiques and 24
 revisions per debate round, times 5 rounds (fewer as proposals settle early: see
 `workspace/proposals/c001/DEBATE_SUMMARY.md`); 2 moderator calls; 12 implementations.
-Cycle 1 adds the literature build and 6 reproductions. Later cycles add post-mortems (one
+Cycle 1 adds 6 reproductions (and the literature build if no library is in place). Later cycles add post-mortems (one
 per finished evaluation, at most 16) and carry more history in each prompt, so expect
 them to cost somewhat more per unit than a first cycle. Section 11.3 is the model to
 update.
@@ -632,18 +635,31 @@ to 5 rounds, two moderators rank them and 12 are implemented (at least 3 of them
 ideas in untried families). Each implementation gets up to 70 tool turns, then up to 4
 rounds of independent review and repair.
 
-Cycle 1 additionally (a) builds the literature library and (b) writes and implements
-six reference reproductions of published methods (`ref_01` ... `ref_06`: SCALPELS,
-FIESTA, line-by-line, FF'/GP, CCF neural network, Doppler-constrained PCA) alongside
-the first round of independent proposals. Expect it to cost and take roughly twice a
-normal cycle.
+Cycle 1 additionally writes and implements six reference reproductions of published
+methods (`ref_01` ... `ref_06`: SCALPELS, FIESTA, line-by-line, FF'/GP, CCF neural network,
+Doppler-constrained PCA) alongside the first round of independent proposals. Expect it to
+cost and take roughly twice a normal cycle.
+
+**The literature library.** The repository ships a curated library in
+`workspace/literature/`, versioned in git: 28 cards written by the librarian in the first
+trial (CCF-shape and line-by-line methods, 2026-11-15) and 29 added on 2026-11-21 for the
+other six topics of `literature.topics` (solar physics and magnetic proxies, indicators and
+lags, Gaussian processes and FF', data-driven and machine-learning models, granulation and
+supergranulation, tellurics and the solar feeds, reviews and challenges). `INDEX.md` there
+lists them, with open problems and what could not be verified. Since a library is in place,
+cycle 1 does not build one; the librarian refreshes it every sixth cycle (cycle 7, 13, ...),
+adding cards for new work. To have the librarian run in cycle 1 anyway, delete
+`workspace/literature/INDEX.md` (it then adds to the existing cards); to start from an empty
+library, empty the folder. Proposers see the whole library
+(knowledge `full`, about 90k tokens), every second card (`A`, `B`, about 40k tokens each),
+or none.
 
 ## 7. What happens in a cycle
 
 | phase | agents (model tier) | output |
 |---|---|---|
 | `sync_results` | none | registry and leaderboard updated from `workspace/results/` |
-| `literature` | librarian (reasoning; web search restricted to publisher / arXiv / ADS domains) | method cards; cycle 1 and every 6th cycle |
+| `literature` | librarian (reasoning; web search restricted to publisher / arXiv / ADS domains) | method cards; every 6th cycle, and in cycle 1 if `workspace/literature/INDEX.md` is missing |
 | `postmortem` | the proposer of each newly evaluated algorithm (reasoning) | prediction versus outcome, what limits it, next step |
 | `seminar` | panel of 4 specialists, two rounds, plus minute-taker | why-questions chosen by the moderators last cycle |
 | `propose` | 24 proposers, each alone (reasoning) | one proposal each, with pre-registered predictions |
@@ -1049,7 +1065,7 @@ Per swarm, with 24 proposers, 5 debate rounds and 12 implementations:
 | | proposals | implementations | expected cost (USD) |
 |---|---|---|---|
 | a normal cycle | 24 | 12 | about 400 (range 300 to 550) |
-| cycle 1 (adds the literature build and 6 reproductions) | 30 | 18 | about 620 (range 480 to 800) |
+| cycle 1 (adds 6 reproductions; no literature build while the curated library is in place) | 30 | 18 | about 560 (range 420 to 740) |
 
 Later cycles carry more history in each prompt, so expect the cost per cycle to drift
 upwards over the run. The upper ends of the ranges allow for that.
@@ -1157,6 +1173,9 @@ Tested here:
   two swarm copies with mock replies and local evaluations on the synthetic Sun, followed
   by a further mock cycle in each; the lock against two orchestrators; the `scope` rule.
 * The whole orchestration (all phases, two consecutive cycles) with mock model replies.
+* The curated literature library (57 cards): every card indexed, every cross-reference resolves,
+  no card is cut off in any knowledge slice; five citations of the newest papers re-checked
+  on arXiv independently of the agents that wrote the cards.
 * `bin/swarm.sh archive --reset --keep-literature` on a copy of the first trial's files
   (every copied file compared with its original), followed by a mock cycle with
   `config/trial2.yaml`; then on the real files. The new `costs` report on the first

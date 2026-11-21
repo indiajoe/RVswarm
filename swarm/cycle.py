@@ -278,8 +278,10 @@ class Cycle:
             cards = cards[1::2]
         body = "\n\n".join(f"### card: {p.name}\n{read(p, 9000)}" for p in cards)
         if knowledge == "full":
-            body = read(WORKSPACE / "literature" / "INDEX.md", 12000) + "\n\n" + body
-        return body[:220000]
+            body = read(WORKSPACE / "literature" / "INDEX.md", 40000) + "\n\n" + body
+        # The curated library of 2026-11-21 (INDEX + 57 cards) is about 365k characters, ~90k tokens, in the
+        # "full" slice: far inside the reasoning model's context. The cap leaves room for librarian refreshes.
+        return body[:500000]
 
     def scope_text(self) -> str:
         """What this swarm works on (config `scope`, usually set in config/local_swarm.yaml)."""
