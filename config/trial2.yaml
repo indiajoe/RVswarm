@@ -1,0 +1,62 @@
+# =============================================================================
+# SECOND TRIAL RUN -- one complete cycle at a larger reduced scale under a hard
+# spending cap: 10 proposers, 5 implementations.  Overlays config/swarm.yaml:
+#
+#     export RVSWARM_SWARM_OVERLAY=config/trial2.yaml
+#
+# Keys given here replace those of swarm.yaml (lists are replaced whole).
+# Unset the variable to return to the full configuration.  See RUNBOOK section 6.0.
+#
+# Compared with the first trial (config/trial.yaml, kept in trials/trial1_2026-11-15/):
+#   * 10 proposers instead of 4, and the moderators select 5 ideas instead of 3;
+#   * no reference reproduction, so exactly the 5 selected ideas are implemented;
+#   * no literature build: the first trial's library is reused (the swarm was reset with
+#     `bin/swarm.sh archive trial1_2026-11-15 --reset --keep-literature`). Delete
+#     workspace/literature/ before the run to have it built again (about 15 USD, 25 min).
+# Everything else is as in the first trial. Implementation runs with the full-run settings
+# of config/swarm.yaml (70 turns, 4 repair rounds, numerical analyst, performance engineer).
+# =============================================================================
+budget:
+  # Expected spending about 160 USD (5 implementations at 16 to 35 USD each make most of it).
+  # The cap is checked BEFORE each call or batch, so work in flight can overshoot by a few
+  # dollars. Keep it below what the account holds, with auto-reload off.
+  usd_per_cycle: 270
+  usd_per_month: 270
+  usd_total: 270
+
+api:
+  use_batches: true          # as in the real run (half price); false = faster, twice the price
+
+cycle:
+  debate_rounds: 2           # full run: 5 (as in the first trial, so the two trials compare)
+  select_per_cycle: 5        # full run: 12
+  wildcard_slots: 1          # full run: 3
+  seminar_topics: 1
+  max_postmortems_per_cycle: 4
+  # implement_max_turns and implement_fix_rounds stay at full scale on purpose:
+  # one implementation must cost here what it will cost in the real run.
+
+# 10 of the 24 proposers: P01-P12 without P02 and P04. All eight personas, every literature
+# slice (full, A, B, none) and every starting view; includes the four slots of the first trial
+# (P01, P07, P10, P11).
+proposer_slots:
+  - {id: P01, persona: solar_physicist,        knowledge: full, view: spectra}
+  - {id: P03, persona: stellar_atmospheres,    knowledge: A,    view: spectra}
+  - {id: P05, persona: instrumentalist,        knowledge: B,    view: telemetry_and_spectra}
+  - {id: P06, persona: exoplanet_rv,           knowledge: full, view: time_series}
+  - {id: P07, persona: exoplanet_rv,           knowledge: none, view: ccf_and_indices}
+  - {id: P08, persona: highres_spectroscopist, knowledge: A,    view: spectra}
+  - {id: P09, persona: highres_spectroscopist, knowledge: B,    view: ccf_and_indices}
+  - {id: P10, persona: ml_researcher,          knowledge: B,    view: spectra}
+  - {id: P11, persona: signal_outsider,        knowledge: none, view: any}
+  - {id: P12, persona: bayesian_statistician,  knowledge: A,    view: time_series}
+
+# none: the moderators' 5 are the only implementations (the first trial had one reproduction)
+bootstrap_reproductions: []
+
+# used only if workspace/literature/ is deleted before the run: the same build as the first trial
+literature:
+  max_tool_turns: 15
+  topics:
+    - "CCF-shape methods: SCALPELS, FIESTA, CCF PCA, bisector / skew-normal indicators"
+    - "Line-by-line and line-selection methods; formation-depth / temperature-binned RVs; Zeeman-sensitive lines; pairwise GP on lines"

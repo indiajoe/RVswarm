@@ -75,9 +75,10 @@ a result directory (`workspace/results/<id>/<stage>_NN/`).
 | `bin/new_swarm.sh` | creates one independent swarm (section 3.5) | fixed code |
 | `config/local.env` | this swarm's name and data directories (not in git) | `bin/new_swarm.sh`, you |
 | `config/local_swarm.yaml` | this swarm's own settings: its panel after a move, its scope, its pace (not in git; overrides `swarm.yaml`) | `bin/swarm.sh move`, you |
-| `config/trial.yaml` | overlay for the short capped trial run (section 6.0) | you |
+| `config/trial.yaml`, `config/trial2.yaml` | overlays for the short capped trial runs (section 6.0) | you |
+| `trials/<name>/` | finished trials kept read-only: copies of `workspace/` and `state/`, the configuration, the cost report (section 6.0; not in git) | `bin/swarm.sh archive` |
 | `baselines/` | 3 reference algorithms + 4 canary cheaters | fixed code |
-| `swarm/` | orchestrator: `cycle.py`, `llm.py`, `prompts.py`, `registry.py`, `tools.py`; `transfer.py` (timing, moving between swarms) | fixed code |
+| `swarm/` | orchestrator: `cycle.py`, `llm.py`, `prompts.py`, `registry.py`, `tools.py`; `transfer.py` (timing, moving between swarms); `trials.py` (archiving a trial) | fixed code |
 | `workspace/docs/` | problem brief, data description, algorithm interface (what agents are told) | you |
 | `workspace/literature/` | method cards with citations | librarian agent |
 | `workspace/proposals/cNNN/<id>/` | `PROPOSAL.md`, per round `CRITIQUE_rN_<skeptic>.md` and `DRAFT_rN.md`, final `SPEC.md`; `../DEBATE_SUMMARY.md` | proposers, skeptics |
@@ -462,31 +463,43 @@ scores the RMS of the corrected RVs against a constant.
 
 ## 6. Run the swarm
 
-### 6.0 Short trial run: measure the API cost under a hard cap
+### 6.0 Short trial runs: measure the API cost under a hard cap
 
-`config/trial.yaml` is an overlay on `config/swarm.yaml` that runs **one complete cycle
-at reduced scale** and stops at 270 USD of estimated spending. It needs the API key and
-the orchestrator host only: no cluster, no data store. Evaluation tickets are written
-but nothing has to be submitted.
+A trial runs **one complete cycle at reduced scale**, with an overlay on
+`config/swarm.yaml` and a spending cap of 270 USD. It needs the API key and the
+orchestrator host only: no cluster, no data store. Evaluation tickets are written but
+nothing has to be submitted.
 
-| | trial | full run |
-|---|---|---|
-| proposers | 4 | 12 |
-| debate rounds | 2 | 5 |
-| ideas implemented | 3 + 1 reference reproduction | 10 (+ 6 reproductions in cycle 1) |
-| literature topics / librarian turns | 2 / 15 | 8 / 40 |
-| implementer turns and fix rounds | full scale | full scale |
+| | first trial, 2026-11-15 (`config/trial.yaml`) | second trial (`config/trial2.yaml`) | full run |
+|---|---|---|---|
+| proposers | 4 | 10 | 24 |
+| debate rounds | 2 | 2 | 5 |
+| ideas implemented | 3 + 1 reference reproduction | 5 | 12 (+ 6 reproductions in cycle 1) |
+| literature | built: 2 topics, 15 librarian turns | the first trial's library, reused | 8 topics, 40 turns |
+| implementer turns, repair rounds | 45, 2 (the limits then) | 70, 4 | 70, 4 |
+| numerical analyst, performance engineer, 1-hour cache | not yet written | yes | yes |
+| spending cap (USD) | 270 | 270 | 1 200 per cycle |
 
 Each kind of call runs at full size, so its cost per unit carries over to the full run.
+The first trial is kept read-only in `trials/trial1_2026-11-15/`; its cost report is
+`COSTS.txt` there (section 11.2).
+
+**Starting from a clean swarm.** `bin/swarm.sh archive NAME --reset` copies `workspace/`
+and `state/` into `trials/NAME/`, checks every copied file against its original, makes
+the copy read-only, and only then empties `workspace/` and `state/` and runs `init`, so
+that the next run is cycle 1 again. With `--keep-literature` the literature library stays
+and cycle 1 skips the literature build. Without `--reset` it only makes the copy. After
+the first trial the swarm was reset with
+`bin/swarm.sh archive trial1_2026-11-15 --reset --keep-literature`; the second trial
+starts from there:
 
 ```bash
 cd /path/to/rvswarm
 export ANTHROPIC_API_KEY=sk-ant-...
-export RVSWARM_SWARM_OVERLAY=config/trial.yaml
+export RVSWARM_SWARM_OVERLAY=config/trial2.yaml
 
-bin/swarm.sh status          # must print limits of 270: the overlay is active
-bin/swarm.sh init            # once
-tmux new -s trial
+bin/swarm.sh status          # must print cycle 1 and limits of 270: the overlay is active
+tmux new -s trial2
 bin/swarm.sh run 2>&1 | tee -a state/trial.log     # ONE cycle, then exits
 ```
 
@@ -495,49 +508,51 @@ While it runs, and afterwards, from another shell (with the same `RVSWARM_SWARM_
 
 ```bash
 bin/swarm.sh status          # phase reached, dollars spent
-bin/swarm.sh costs           # spending per kind of call, with USD per unit
+bin/swarm.sh costs           # tokens and dollars per kind of call, per algorithm, in total
+bin/swarm.sh costs --ledger trials/trial1_2026-11-15/state/ledger.jsonl    # the first trial
 ```
 
 Things to know:
 
 * **The cap.** The limit is checked before each call or batch, so work in flight can
-  overshoot by a few dollars; that is why the cap is 270, not 300. The ledger is a local
-  estimate from the price table in `config/swarm.yaml`. The Console usage page is
-  authoritative, and the account balance is the real backstop: make sure auto-reload of
-  credits is off in the Console.
+  overshoot by a few dollars; that is why the cap is 270, not 300. Keep it below what
+  the account holds. The ledger is a local estimate from the price table in
+  `config/swarm.yaml`. The Console usage page is authoritative, and the account balance
+  is the real backstop: make sure auto-reload of credits is off in the Console.
 * **If the cap is reached** the run stops cleanly (`STOPPED: usd_total reached`) and
   `costs` still reports everything spent up to then.
 * **Duration.** Single-shot phases go through the Batches API (half price). A batch
-  usually returns within an hour but can take up to a day, and the trial submits about
-  eight of them in sequence. For an answer in an hour or two set `api.use_batches: false`
-  in `config/trial.yaml`; then halve the reported cost of the propose, critique, revise,
-  moderate, classify and seminar rows when you extrapolate.
+  usually returns within an hour but can take up to a day, and a trial submits seven or
+  eight of them in sequence. The first trial took 6 h 32 min; the second has more
+  requests per batch and five implementations with up to four repair rounds each, so
+  expect longer. For an answer within hours set `api.use_batches: false` in the overlay;
+  then halve the reported cost of the propose, critique, revise, moderate, classify and
+  seminar rows when you extrapolate.
 * **It can be interrupted.** Kill it and run the same command again: it resumes at the
   phase where it stopped and picks up batches already submitted.
 * **Implementer self-test.** The implement phase runs each new algorithm on the
   orchestrator host: on your hand-picked frames if `data.toy_l2_dir` is set and
-  `harness.ingest toy` was run (section 4.0), otherwise on the synthetic Sun.
-* **This is the first live run.** Until now the orchestration was only exercised with
-  canned replies. If a phase fails, the error is in `state/trial.log` and the state is
-  saved.
+  `harness.ingest toy` was run (section 4.0), otherwise on the synthetic Sun, as in the
+  first trial.
+* **First live use.** The second trial is the first live run of the 1-hour cache, the
+  repair rounds, the numerical analyst, the performance engineer with its optimisation
+  pass, and the `reduction` declaration of proposals. If a phase fails, the error is in
+  `state/trial.log` and the state is saved.
 
-**Scaling the result.** Take `USD/unit` from `costs` and multiply by the number of units
-in a full cycle: 12 proposals; up to 12 x 3 critiques and 12 revisions per debate round,
-times 5 rounds (fewer as proposals settle early: see
-`workspace/proposals/c001/DEBATE_SUMMARY.md`); 2 moderator calls; 10 implementations and
-their reviews. Cycle 1 adds the literature build and 6 reproductions. Later cycles add
-post-mortems (one per finished evaluation, at most 16) and carry more history in each
-prompt, so expect them to cost somewhat more per unit than this first cycle.
+**Scaling the result.** `costs` gives the USD per unit of each kind of call (a unit is one
+proposal, one critique, one revision, and for the implementation roles one algorithm with
+all its passes and rounds) and the all-in cost of each implemented algorithm. Multiply by
+the number of units in a full cycle: 24 proposals; up to 24 x 3 critiques and 24
+revisions per debate round, times 5 rounds (fewer as proposals settle early: see
+`workspace/proposals/c001/DEBATE_SUMMARY.md`); 2 moderator calls; 12 implementations.
+Cycle 1 adds the literature build and 6 reproductions. Later cycles add post-mortems (one
+per finished evaluation, at most 16) and carry more history in each prompt, so expect
+them to cost somewhat more per unit than a first cycle. Section 11.3 is the model to
+update.
 
-**After the trial.** Either keep its output as cycle 1 and continue with the full
-configuration (`unset RVSWARM_SWARM_OVERLAY`, raise nothing: the full limits apply), or
-start clean:
-
-```bash
-cp state/ledger.jsonl ~/trial_ledger.jsonl      # keep the cost record
-rm -rf state/                                   # orchestrator state, tickets, ledger
-git clean -fd workspace/ && git checkout -- workspace/     # agent-written files
-```
+**After a trial.** Keep it and start clean with `bin/swarm.sh archive NAME --reset` (add
+`--keep-literature` to keep the library). Or keep its output as cycle 1 and continue with
+the full configuration (`unset RVSWARM_SWARM_OVERLAY`; the full limits apply).
 
 ### 6.1 Dry run without spending anything
 
@@ -961,8 +976,10 @@ queries its value erodes; and the ten-centimetre criterion is evaluated on the S
 
 * Every API response is priced into `state/ledger.jsonl` using the table in
   `config/swarm.yaml` (`pricing:`, checked against the published prices on 2026-11-15).
-  Web searches by the librarian are included. `bin/swarm.sh costs` prints the spending
-  per kind of call and per unit of work.
+  Web searches by the librarian are included. `bin/swarm.sh costs` prints tokens and
+  spending per kind of call and per unit of work, the all-in cost of each implemented
+  algorithm, and the totals; `--ledger FILE` reads another ledger, for example an
+  archived trial's.
 * Three hard limits per swarm: `budget.usd_per_cycle`, `usd_per_month`, `usd_total`. At
   the monthly limit the swarm pauses until the next calendar month; at the others it
   stops cleanly and can be resumed after you raise the limit. A limit is checked before
@@ -981,7 +998,9 @@ queries its value erodes; and the ten-centimetre criterion is evaluated on the S
 ### 11.2 What the trial run measured (2026-11-15)
 
 One reduced cycle (4 proposers, 2 debate rounds, 4 implementations, 2 literature
-topics; `config/trial.yaml`) cost an estimated 147.68 USD and took 6 h 32 min.
+topics; `config/trial.yaml`) cost an estimated 147.68 USD and took 6 h 32 min. Its files
+are kept in `trials/trial1_2026-11-15/`, and `COSTS.txt` there is the output of
+`bin/swarm.sh costs` for it.
 
 | kind of call | units | output tokens | cost (USD) | per unit, as run | per unit, waste removed |
 |---|---|---|---|---|---|
@@ -1103,7 +1122,7 @@ What to do with these numbers:
 | algorithm needs a package | add to `audit.allowed_imports`, install on the cluster and orchestrator, document in `ALGORITHM_INTERFACE.md` |
 | `Refusing to submit` / result `status: no_sandbox` | set `RVSWARM_SANDBOX_CMD` (section 10) or `RVSWARM_ALLOW_UNSANDBOXED=1`; then re-queue with `bin/py.sh -m harness.promote enqueue --alg <id>` |
 | `sbatch` rejects flags | adjust `RVSWARM_SBATCH_*` in `config/cluster.env` (`RVSWARM_SBATCH_EXTRA` takes any extra flags) |
-| want to start over | delete `workspace/{proposals,selected,algorithms,results,postmortems,registry,seminars,digests,agents,crosspollination}` and `state/`, then `swarm.cycle init` |
+| want to start over | `bin/swarm.sh archive NAME --reset` keeps everything in `trials/NAME/`, then empties the swarm and runs `init` (section 6.0) |
 
 ## 13. What has and has not been tested
 
@@ -1138,6 +1157,10 @@ Tested here:
   two swarm copies with mock replies and local evaluations on the synthetic Sun, followed
   by a further mock cycle in each; the lock against two orchestrators; the `scope` rule.
 * The whole orchestration (all phases, two consecutive cycles) with mock model replies.
+* `bin/swarm.sh archive --reset --keep-literature` on a copy of the first trial's files
+  (every copied file compared with its original), followed by a mock cycle with
+  `config/trial2.yaml`; then on the real files. The new `costs` report on the first
+  trial's ledger reproduces the numbers of section 11.2.
 
 Not tested here, because this container has no API key, no `sbatch` and only 16
 spectra from one hour:

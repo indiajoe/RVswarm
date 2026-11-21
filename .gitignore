@@ -7,3 +7,4 @@ state/
 config/local.env
 *.swp
 config/local_swarm.yaml
+trials/

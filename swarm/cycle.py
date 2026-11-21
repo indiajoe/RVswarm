@@ -6,8 +6,11 @@
     python -m swarm.cycle loop            cycle after cycle, each starting when the previous cycle's
                                           evaluation results are in, until the budget ends
     python -m swarm.cycle status
+    python -m swarm.cycle costs [--ledger FILE]   spending per kind of call, per algorithm, in total
     python -m swarm.cycle timing          rank algorithms, proposers and families by CPU time
     python -m swarm.cycle move --to DIR   move proposers or families to another swarm (swarm/transfer.py)
+    python -m swarm.cycle archive NAME [--reset [--keep-literature]]
+                                          keep workspace/ and state/ in trials/NAME (swarm/trials.py)
 """
 from __future__ import annotations
 
@@ -1233,36 +1236,105 @@ def status() -> None:
     print(read(lb, 6000))
 
 
-def costs() -> None:
-    """Spending by kind of call, from state/ledger.jsonl: the basis for scaling up."""
-    rows = [json.loads(l) for l in read(STATE / "ledger.jsonl", 10**9).splitlines() if l.strip()]
+IMPL_ROLES = ("implement", "review", "numerics", "performance")
+
+
+def _tag_parts(tag: str) -> tuple[str, str, str]:
+    """'c001_fix:c001_P07#1#t3' -> ('fix', 'c001_P07', '1'): kind of job, its subject, round."""
+    head, _, rest = tag.partition("#")
+    phase, _, subject = head.partition(":")
+    return phase.split("_", 1)[-1], subject, rest.split("#", 1)[0]
+
+
+def _unit(r: dict) -> str:
+    """One unit of work: one proposal, critique, revision, moderator ranking or literature build, and
+    for the implementation roles one algorithm (all its passes and rounds). Turns of an agent and
+    repeated attempts of a call carry '#...' suffixes and belong to the same unit."""
+    return _tag_parts(r["tag"])[1] if r["role"] in IMPL_ROLES else r["tag"].split("#", 1)[0]
+
+
+def costs(ledger: str | Path | None = None) -> None:
+    """Spending by kind of call, per implemented algorithm and in total, from state/ledger.jsonl or
+    another ledger (an archived trial's): the numbers to scale the full run from."""
+    path = Path(ledger) if ledger else STATE / "ledger.jsonl"
+    rows = [json.loads(l) for l in read(path, 10**9).splitlines() if l.strip()]
     if not rows:
-        print("no API calls recorded yet")
+        print(f"no API calls recorded in {path}")
         return
+    print(f"ledger: {path}")
     agg: dict = {}
     for r in rows:
-        a = agg.setdefault((r["cycle"], r["role"], r["model"]), {"calls": 0, "tags": set(), "in": 0, "out": 0,
+        a = agg.setdefault((r["cycle"], r["role"], r["model"]), {"calls": 0, "units": set(), "in": 0, "out": 0,
                                                                  "cr": 0, "cw": 0, "ws": 0, "usd": 0.0})
         a["calls"] += 1
-        a["tags"].add(r["tag"])
+        a["units"].add(_unit(r))
         for k, f in (("in", "in"), ("out", "out"), ("cr", "cache_read"), ("cw", "cache_write"), ("ws", "web_searches")):
             a[k] += r.get(f, 0)
         a["usd"] += r["usd"]
-    print("'units' = distinct jobs (one proposal, one critique, one implementation ...); 'USD/unit' is what to scale.")
+    print("\nPer kind of call. A unit is one job: one proposal, critique, revision, moderator ranking or literature "
+          "build;\nfor implement, review, numerics and performance it is one algorithm with all its passes and rounds. "
+          "USD/unit is what to scale.")
     print(f"{'cycle':>5} {'role':<15} {'model':<19} {'calls':>6} {'units':>6} {'in kTok':>9} {'cache-rd kTok':>13} "
           f"{'cache-wr kTok':>13} {'out kTok':>9} {'searches':>8} {'USD':>9} {'USD/unit':>9}")
     for (cyc, role, model), a in sorted(agg.items(), key=lambda kv: (kv[0][0], -kv[1]["usd"])):
-        n = len(a["tags"])
+        n = len(a["units"])
         print(f"{cyc:>5} {role:<15} {model:<19} {a['calls']:>6} {n:>6} {a['in']/1e3:>9.1f} {a['cr']/1e3:>13.1f} "
               f"{a['cw']/1e3:>13.1f} {a['out']/1e3:>9.1f} {a['ws']:>8} {a['usd']:>9.2f} {a['usd']/n:>9.2f}")
-    print(f"total: ${sum(a['usd'] for a in agg.values()):.2f} in {len(rows)} calls "
-          "(local estimate from config/swarm.yaml prices; the Console usage page is authoritative)")
+
+    algs: dict = {}
+    for r in rows:
+        if r["role"] not in IMPL_ROLES:
+            continue
+        kind, pid, rnd = _tag_parts(r["tag"])
+        a = algs.setdefault(pid, {"implement": 0.0, "fix": 0.0, "optimise": 0.0, "review": 0.0, "numerics": 0.0,
+                                  "performance": 0.0, "turns": 0, "fixes": set(), "reviews": set()})
+        if r["role"] == "implement":
+            a[kind if kind in ("fix", "optimise") else "implement"] += r["usd"]
+            a["turns"] += 1
+            if kind == "fix":
+                a["fixes"].add(rnd)
+        else:
+            a[r["role"]] += r["usd"]
+            if r["role"] == "review":
+                a["reviews"].add(rnd)
+    if algs:
+        reg_file = path.parent.parent / "workspace" / "registry" / "registry.json"
+        reg = json.loads(reg_file.read_text()).get("proposals", {}) if reg_file.exists() else {}
+        money = lambda x: f"{x:.2f}" if x else "-"
+        print("\nPer implemented algorithm (USD). first pass, repairs (number of passes), optimisation pass: the "
+              "implementer;\nreview (rounds), numerics, performance: the code reviewer, the numerical analyst and "
+              "the performance engineer.")
+        print(f"{'algorithm':<14} {'turns':>5} {'first pass':>10} {'repairs':>11} {'optimise':>8} {'review':>11} "
+              f"{'numerics':>8} {'perform.':>8} {'total':>8}  outcome")
+        totals = []
+        for pid, a in sorted(algs.items()):
+            tot = sum(a[k] for k in ("implement", "fix", "optimise", "review", "numerics", "performance"))
+            totals.append(tot)
+            print(f"{pid:<14} {a['turns']:>5} {money(a['implement']):>10} "
+                  f"{money(a['fix']) + ' (' + str(len(a['fixes'])) + ')':>11} {money(a['optimise']):>8} "
+                  f"{money(a['review']) + ' (' + str(len(a['reviews'])) + ')':>11} {money(a['numerics']):>8} "
+                  f"{money(a['performance']):>8} {tot:>8.2f}  {(reg.get(pid) or {}).get('status', '')}")
+        print(f"all-in cost of one implementation: mean {sum(totals) / len(totals):.2f} USD "
+              f"(lowest {min(totals):.2f}, highest {max(totals):.2f}; {len(totals)} algorithms)")
+
+    tok = lambda k: sum(r.get(k, 0) for r in rows) / 1e6
+    usd = sum(r["usd"] for r in rows)
+    print(f"\ntokens (millions): input {tok('in'):.2f}, cache read {tok('cache_read'):.2f}, cache write "
+          f"{tok('cache_write'):.2f} (1-hour: {tok('cache_write_1h'):.2f}), output {tok('out'):.2f}; "
+          f"web searches: {int(tok('web_searches') * 1e6)}")
+    for cyc in sorted({r["cycle"] for r in rows}):
+        rc = [r for r in rows if r["cycle"] == cyc]
+        print(f"cycle {cyc}: {sum(r['usd'] for r in rc):.2f} USD in {len(rc)} calls, first {rc[0]['t']}, last {rc[-1]['t']}")
+    print(f"total: {usd:.2f} USD in {len(rows)} calls, {sum(r['usd'] for r in rows if r.get('batch')):.2f} USD of it "
+          "through the Batches API at half price\n(a local estimate from the prices in config/swarm.yaml; the Console "
+          "usage page is authoritative)")
 
 
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=["init", "run", "loop", "status", "costs", "timing", "move", "import"])
-    ap.add_argument("bundle", nargs="?", help="import: the bundle directory written by `move`")
+    ap.add_argument("cmd", choices=["init", "run", "loop", "status", "costs", "timing", "move", "import", "archive"])
+    ap.add_argument("target", nargs="?", help="import: the bundle directory written by `move`; "
+                                              "archive: a name for the copy in trials/")
     ap.add_argument("--only", choices=PHASES)
     ap.add_argument("--slow-minutes", type=float, help="timing: split proposers and families at this many minutes per run")
     ap.add_argument("--to", help="move: the destination swarm directory")
@@ -1275,13 +1347,24 @@ def main(argv=None) -> None:
                          "the gate here or were not evaluated yet)")
     ap.add_argument("--apply", action="store_true", help="move: do it (without this: a dry run)")
     ap.add_argument("--name", help="move: name of this swarm if config/local.env has none")
+    ap.add_argument("--ledger", help="costs: read this ledger instead of state/ledger.jsonl, "
+                                     "e.g. trials/NAME/state/ledger.jsonl")
+    ap.add_argument("--reset", action="store_true",
+                    help="archive: afterwards empty state/ and workspace/ and run init (the next run is cycle 1)")
+    ap.add_argument("--keep-literature", action="store_true",
+                    help="archive --reset: keep workspace/literature, so cycle 1 skips the literature build")
     a = ap.parse_args(argv)
     if a.cmd == "init":
         return init()
     if a.cmd == "status":
         return status()
     if a.cmd == "costs":
-        return costs()
+        return costs(a.ledger)
+    if a.cmd == "archive":
+        if not a.target:
+            ap.error("archive needs a NAME, e.g. trial2_2026-11-21")
+        from . import trials
+        return trials.archive(a.target, a.reset, a.keep_literature)
     if a.cmd in ("timing", "move", "import"):
         from . import transfer
         if a.cmd == "timing":
@@ -1290,9 +1373,9 @@ def main(argv=None) -> None:
             if not a.to:
                 ap.error("move needs --to DIR")
             return transfer.move(a.to, a.slot, a.family, a.copy, a.reevaluate, a.apply, a.name, a.alg)
-        if not a.bundle:
+        if not a.target:
             ap.error("import needs the bundle directory")
-        return transfer.import_bundle(a.bundle)
+        return transfer.import_bundle(a.target)
     with swarm_lock():
         _run_or_loop(a)
 
