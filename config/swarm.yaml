@@ -9,21 +9,24 @@ models:
   clerical: claude-haiku-5-5       # digests and other reporting
 
 # Which model tier and effort each kind of call uses. max_tokens includes the model's
-# thinking: a reply cut off at the limit is paid for and then repeated (the trial of
-# 2026-11-15 lost about 20 USD that way with limits of 32000 / 12000).
+# thinking. A reply cut off at the limit is paid for and then repeated (once, at the models'
+# maximum of 128000), while a high limit costs nothing by itself: only the tokens produced are
+# billed. Cut-offs cost the trial of 2026-11-15 about 20 USD (limits of 32000 / 12000) and the
+# trial of 2026-11-21 another 21 USD: every reply of the numerical analyst (35000 to 56000
+# tokens) hit its limit of 32000. Limits are now well above the longest reply seen.
 roles:
   literature:      {model: reasoning,   effort: high,   max_tokens: 32000}
   reproduce:       {model: reasoning,   effort: high,   max_tokens: 64000}
-  propose:         {model: reasoning,   effort: high,   max_tokens: 64000}
+  propose:         {model: reasoning,   effort: high,   max_tokens: 96000}   # longest reply in trial 2: 50000
   critique:        {model: reasoning,   effort: medium, max_tokens: 12000}
-  revise:          {model: reasoning,   effort: high,   max_tokens: 64000}
+  revise:          {model: reasoning,   effort: high,   max_tokens: 96000}   # one of 18 replies hit 64000 in trial 2
   moderate:        {model: reasoning,   effort: high,   max_tokens: 32000}
   postmortem:      {model: reasoning,   effort: high,   max_tokens: 32000}
   seminar:         {model: reasoning,   effort: medium, max_tokens: 8000}
   crosspollinate:  {model: reasoning,   effort: high,   max_tokens: 32000}
   implement:       {model: implementer, effort: high,   max_tokens: 64000}
-  review:          {model: implementer, effort: high,   max_tokens: 32000}
-  numerics:        {model: implementer, effort: high,   max_tokens: 32000}   # numerical analyst (skeptic of the code)
+  review:          {model: implementer, effort: high,   max_tokens: 96000}   # longest reply in trial 2: 29000
+  numerics:        {model: implementer, effort: high,   max_tokens: 96000}   # numerical analyst (skeptic of the code); trial 2: 35000-56000
   performance:     {model: implementer, effort: high,   max_tokens: 32000}   # performance engineer (CPU time)
   classify:        {model: routine,     effort: low,    max_tokens: 4000}
   minutes:         {model: routine,     effort: medium, max_tokens: 8000}

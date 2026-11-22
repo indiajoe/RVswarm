@@ -339,8 +339,14 @@ def moderate_prompt(k: int, n_select: int, specs: str, registry_md: str, critiqu
             f"<proposals>\n{specs}\n</proposals>\n\n<reviewer_rule_checks>\n{critiques}\n</reviewer_rule_checks>")
 
 
-def implement_prompt(alg_id: str, parents: list[str], reduction: tuple = ("none", None)) -> str:
+def implement_prompt(alg_id: str, parents: list[str], reduction: tuple = ("none", None),
+                     resumed: bool = False) -> str:
     extra = ""
+    if resumed:
+        extra += (f"An earlier session on this task was stopped before it finished (the run was halted). The "
+                  f"files it wrote are still in `algorithms/{alg_id}/`: read them, and "
+                  "`IMPLEMENTATION_NOTES.md` if present, before writing anything, and continue from them. Rewrite "
+                  "only what is missing, incomplete or wrong.\n")
     if parents:
         extra = ("The specification builds on earlier algorithms whose code you may read for reuse: "
                  + ", ".join(f"`algorithms/{p}/`" for p in parents) + ".\n")
@@ -571,12 +577,15 @@ def optimise_prompt(alg_id: str, perf: dict) -> str:
             "will be reviewed again after this pass. Reply with a three-line summary.")
 
 
-def fix_prompt(alg_id: str, review: dict) -> str:
+def fix_prompt(alg_id: str, review: dict, resumed: bool = False) -> str:
     issues = "\n".join(f"- [{k}] {i}" for k in ("integrity_issues", "fidelity_issues", "correctness_issues",
                                                 "numerical_issues")
                        for i in review.get(k, []))
+    again = ("An earlier session on these fixes was stopped before it finished, so some of them may already "
+             "be in the files: check the current code before changing it.\n\n") if resumed else ""
     return (f"You are an implementer. A code reviewer and a numerical analyst examined `algorithms/{alg_id}/` "
             f"against its `SPEC.md` and asked for changes:\n\n{issues}\n\nReviewer summary: {review.get('summary', '')}\n\n"
+            + again +
             "Read the current files, fix each issue (or explain in `IMPLEMENTATION_NOTES.md` why the reviewer "
             "is mistaken), keep fidelity to the specification, and confirm with `run_tests` that the algorithm "
             "still completes. Reply with a three-line summary.")

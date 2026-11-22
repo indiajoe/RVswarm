@@ -19,6 +19,7 @@ import ast
 import difflib
 import errno
 import fcntl
+import hashlib
 import json
 import math
 import os
@@ -175,6 +176,19 @@ def read(p: Path, cap: int | None = None) -> str:
         return ""
     s = p.read_text(errors="replace")
     return s if cap is None or len(s) <= cap else s[:cap] + "\n... (truncated)"
+
+
+def _code_sha(alg_dir: Path) -> str:
+    """Hash of what the implementer wrote (without REVIEW.md, SPEC.md and byte-code caches): tells
+    whether an algorithm's code changed after a saved review."""
+    h = hashlib.sha256()
+    for f in sorted(alg_dir.rglob("*")):
+        rel = f.relative_to(alg_dir)
+        if (not f.is_file() or rel.as_posix() in ("REVIEW.md", "SPEC.md") or "__pycache__" in rel.parts
+                or f.suffix == ".pyc"):
+            continue
+        h.update(rel.as_posix().encode() + b"\0" + f.read_bytes() + b"\0")
+    return h.hexdigest()
 
 
 def last_critiques(d: Path) -> list[Path]:
@@ -892,59 +906,118 @@ class Cycle:
                      write_roots=[f"algorithms/{pid}"], alg_dir=alg_dir, allow_tests=True,
                      read_only={f"algorithms/{pid}/reduction": f"the reduction step reused unchanged from {reused}"}
                      if reused else None)
-        review, toy_ok, toy_report = {}, False, ""
+        review, num, toy_ok, toy_report = {}, {}, False, ""
         use_num, use_perf = self.c.get("numerics_review", True), self.c.get("performance_review", True)
         max_rounds = self.c["implement_fix_rounds"]
         backup = STATE / "pre_optimisation" / pid       # the reviewed code, kept while it is being optimised
-        shutil.rmtree(backup, ignore_errors=True)
         perf, perf_note, before, rnd = None, "", None, 0
+        # Progress is saved after every step that costs money (first version, review round, repair round,
+        # optimisation pass), so that a run stopped at the spending cap, by the account running dry or by a
+        # crash continues the implementation from its last completed step instead of starting it over.
+        prog_file = STATE / "implementation_progress" / f"{pid}.json"
         try:
-            self.llm.agent("implement", self.system, prompts.implement_prompt(pid, parents, (red_mode, red_src)), ts,
-                           self.c["implement_max_turns"], tag=f"{self.tag('implement')}:{pid}")
+            prog = json.loads(prog_file.read_text()) if prog_file.exists() else None
+        except (OSError, ValueError) as e:
+            log(f"implement {pid}: saved progress unreadable ({e}); starting over")
+            prog = None
+        reviewed = None                                  # a saved verdict to continue from
+
+        def save_progress(stage: str, **extra) -> None:
+            prog_file.parent.mkdir(parents=True, exist_ok=True)
+            tmp = prog_file.with_suffix(".tmp")
+            tmp.write_text(json.dumps(dict(stage=stage, round=rnd, max_rounds=max_rounds, perf=perf,
+                                           perf_note=perf_note, before=before, **extra), indent=1))
+            tmp.replace(prog_file)
+
+        def write_review() -> None:
+            (alg_dir / "REVIEW.md").write_text(
+                f"# Review of {pid} (round {rnd + 1})\n\nVerdict: **{review['verdict']}**; test run "
+                f"{'completed' if toy_ok else 'FAILED'}\n\n## Code reviewer\n\n{review['summary']}\n\n"
+                + "\n".join(f"- [{k.split('_')[0]}] {i}" for k in ("integrity_issues", "fidelity_issues",
+                                                                   "correctness_issues") for i in review.get(k, []))
+                + f"\n\n## Numerical analyst\n\n{num.get('summary', '')}\n\n"
+                + "\n".join(f"- [numerical] {i}" for i in review.get("numerical_issues", []))
+                + perf_note + "\n")
+
+        def optimise() -> None:                          # the performance engineer's changes; reviewed code kept aside
+            nonlocal before, rnd, max_rounds
+            shutil.rmtree(backup, ignore_errors=True)
+            shutil.copytree(alg_dir, backup, ignore=shutil.ignore_patterns("__pycache__"))
+            if before is None:
+                before = toy_fingerprint(alg_dir)
+            save_progress("optimising")
+            self.llm.agent("implement", self.system, prompts.optimise_prompt(pid, perf), ts,
+                           self.c["implement_max_turns"] // 2, tag=f"{self.tag('optimise')}:{pid}")
+            rnd += 1
+            max_rounds = max(max_rounds, rnd + 1)         # the optimised code gets one repair round
+            save_progress("written")
+
+        redo_optimise = False
+        if prog is None:
+            shutil.rmtree(backup, ignore_errors=True)
+        else:
+            rnd, max_rounds = prog["round"], prog["max_rounds"]
+            perf, perf_note, before = prog.get("perf"), prog.get("perf_note", ""), prog.get("before")
+            if prog["stage"] == "reviewed" and (not prog["passed"] or prog["code_sha"] == _code_sha(alg_dir)):
+                reviewed = prog                          # (code changed after a passing review: review it again)
+            elif prog["stage"] == "optimising" and backup.is_dir():
+                shutil.rmtree(alg_dir)                   # drop the half-done optimisation; redo it on the reviewed code
+                shutil.copytree(backup, alg_dir)
+                redo_optimise = True
+            log(f"implement {pid}: continuing from saved progress (stage '{prog['stage']}', round {rnd + 1})")
+        try:
+            if prog is None:
+                # files already here are from an attempt that was stopped before its first review
+                again = (alg_dir / "algorithm.py").exists() or (alg_dir / "IMPLEMENTATION_NOTES.md").exists()
+                self.llm.agent("implement", self.system,
+                               prompts.implement_prompt(pid, parents, (red_mode, red_src), resumed=again), ts,
+                               self.c["implement_max_turns"], tag=f"{self.tag('implement')}:{pid}")
+                save_progress("written")
+            elif redo_optimise:
+                optimise()
             while True:
-                if reused:
-                    self._vendor_reduction(reused, alg_dir)      # read-only for the agent; checked anyway
-                if not (alg_dir / "algorithm.py").exists():
-                    toy_ok, toy_report = False, "algorithm.py was never written"
+                fix_started = False
+                if reviewed is not None:                 # continue after the saved review round
+                    review, num = reviewed["review"], reviewed["num"]
+                    toy_ok, toy_report, passed = reviewed["toy_ok"], reviewed["toy_report"], reviewed["passed"]
+                    fix_started = reviewed["code_sha"] != _code_sha(alg_dir)
+                    spec, files = read(alg_dir / "SPEC.md", 40000), self._alg_files(alg_dir, reused)
+                    reviewed = None
                 else:
-                    self._fix_manifest(alg_dir, p, reused)
-                    toy_report, toy_ok = run_toy(alg_dir)
-                if before is not None:                   # first test after the optimisation pass
-                    after = toy_fingerprint(alg_dir)
-                    if after is None or len(after) != len(before):
-                        change = "could not be compared (the test run failed or changed shape)"
+                    if reused:
+                        self._vendor_reduction(reused, alg_dir)      # read-only for the agent; checked anyway
+                    if not (alg_dir / "algorithm.py").exists():
+                        toy_ok, toy_report = False, "algorithm.py was never written"
                     else:
-                        d = max((abs(x - y) for x, y in zip(before, after) if x == x and y == y), default=0.0)
-                        change = f"largest change of any reported number: {d:.3g} (m/s for RVs)"
-                    toy_report += ("\n\nHARNESS CHECK after the performance optimisation pass, same test data "
-                                   f"before and after: {change}. An optimisation must change results by "
-                                   "rounding only.")
-                    before = None
-                spec, files = read(alg_dir / "SPEC.md", 40000), self._alg_files(alg_dir, reused)
-                with ThreadPoolExecutor(2) as ex:        # code reviewer and numerical analyst, independently
-                    f_rev = ex.submit(self.llm.call, "review", self.system, prompts.review_prompt(
-                        pid, spec, files, toy_report), prompts.REVIEW_SCHEMA, f"{self.tag('review')}:{pid}#{rnd}")
-                    f_num = ex.submit(self.llm.call, "numerics", self.system, prompts.numerics_prompt(
-                        pid, spec, files, toy_report), prompts.NUMERICS_SCHEMA,
-                        f"{self.tag('numerics')}:{pid}#{rnd}") if use_num else None
-                    review = f_rev.result()
-                    num = f_num.result() if f_num else {"verdict": "pass", "numerical_issues": [], "summary": "not run"}
-                review["numerical_issues"] = num.get("numerical_issues", [])
-                if num["verdict"] == "fix" and review["verdict"] == "pass":
-                    review["verdict"] = "fix"
-                passed = review["verdict"] == "pass" and toy_ok
-
-                def write_review() -> None:
-                    (alg_dir / "REVIEW.md").write_text(
-                        f"# Review of {pid} (round {rnd + 1})\n\nVerdict: **{review['verdict']}**; test run "
-                        f"{'completed' if toy_ok else 'FAILED'}\n\n## Code reviewer\n\n{review['summary']}\n\n"
-                        + "\n".join(f"- [{k.split('_')[0]}] {i}" for k in ("integrity_issues", "fidelity_issues",
-                                                                           "correctness_issues") for i in review.get(k, []))
-                        + f"\n\n## Numerical analyst\n\n{num.get('summary', '')}\n\n"
-                        + "\n".join(f"- [numerical] {i}" for i in review["numerical_issues"])
-                        + perf_note + "\n")
-
-                write_review()
+                        self._fix_manifest(alg_dir, p, reused)
+                        toy_report, toy_ok = run_toy(alg_dir)
+                    if before is not None:               # first test after the optimisation pass
+                        after = toy_fingerprint(alg_dir)
+                        if after is None or len(after) != len(before):
+                            change = "could not be compared (the test run failed or changed shape)"
+                        else:
+                            d = max((abs(x - y) for x, y in zip(before, after) if x == x and y == y), default=0.0)
+                            change = f"largest change of any reported number: {d:.3g} (m/s for RVs)"
+                        toy_report += ("\n\nHARNESS CHECK after the performance optimisation pass, same test data "
+                                       f"before and after: {change}. An optimisation must change results by "
+                                       "rounding only.")
+                        before = None
+                    spec, files = read(alg_dir / "SPEC.md", 40000), self._alg_files(alg_dir, reused)
+                    with ThreadPoolExecutor(2) as ex:    # code reviewer and numerical analyst, independently
+                        f_rev = ex.submit(self.llm.call, "review", self.system, prompts.review_prompt(
+                            pid, spec, files, toy_report), prompts.REVIEW_SCHEMA, f"{self.tag('review')}:{pid}#{rnd}")
+                        f_num = ex.submit(self.llm.call, "numerics", self.system, prompts.numerics_prompt(
+                            pid, spec, files, toy_report), prompts.NUMERICS_SCHEMA,
+                            f"{self.tag('numerics')}:{pid}#{rnd}") if use_num else None
+                        review = f_rev.result()
+                        num = f_num.result() if f_num else {"verdict": "pass", "numerical_issues": [], "summary": "not run"}
+                    review["numerical_issues"] = num.get("numerical_issues", [])
+                    if num["verdict"] == "fix" and review["verdict"] == "pass":
+                        review["verdict"] = "fix"
+                    passed = review["verdict"] == "pass" and toy_ok
+                    write_review()
+                    save_progress("reviewed", passed=passed, review=review, num=num, toy_ok=toy_ok,
+                                  toy_report=toy_report, code_sha=_code_sha(alg_dir))
                 if passed and use_perf and perf is None:
                     perf = self.llm.call("performance", self.system, prompts.performance_prompt(
                         pid, spec, files, toy_report), prompts.PERFORMANCE_SCHEMA,
@@ -955,21 +1028,17 @@ class Cycle:
                                  + "\n".join(f"- [performance] {c}" for c in perf.get("changes", [])))
                     write_review()
                     if perf["verdict"] == "optimise" and perf.get("changes"):
-                        shutil.copytree(alg_dir, backup, ignore=shutil.ignore_patterns("__pycache__"))
-                        before = toy_fingerprint(alg_dir)
-                        self.llm.agent("implement", self.system, prompts.optimise_prompt(pid, perf), ts,
-                                       self.c["implement_max_turns"] // 2, tag=f"{self.tag('optimise')}:{pid}")
-                        rnd += 1
-                        max_rounds = max(max_rounds, rnd + 1)     # the optimised code gets one repair round
+                        optimise()
                         continue
                 if passed or review["verdict"] == "reject" or rnd >= max_rounds:
                     break
                 if not toy_ok:
                     review.setdefault("correctness_issues", []).append(
                         "The test run does not complete. Report:\n" + toy_report[-3000:])
-                self.llm.agent("implement", self.system, prompts.fix_prompt(pid, review), ts,
+                self.llm.agent("implement", self.system, prompts.fix_prompt(pid, review, resumed=fix_started), ts,
                                self.c["implement_max_turns"] // 2, tag=f"{self.tag('fix')}:{pid}#{rnd}")
                 rnd += 1
+                save_progress("written")
         except Refused as e:
             review = {"verdict": "reject", "summary": f"model declined: {e}"}
         except (BudgetExceeded, anthropic.AuthenticationError, anthropic.PermissionDeniedError):
@@ -996,6 +1065,7 @@ class Cycle:
         with _reg_lock:
             p["status"] = status
         self.save()
+        prog_file.unlink(missing_ok=True)
         return status
 
     @staticmethod

@@ -27,8 +27,10 @@ budget:
   # one implementation about 22 USD if it passes review at once, about 60 with one repair round
   # and the optimisation pass, more with further rounds. Most likely 200 to 300 USD in all, so
   # the run will probably stop at this cap during the implementations. Then add credit, raise
-  # the three numbers and run the same command again: it continues where it stopped. The
-  # implementation that was cut off starts over.
+  # the three numbers and run the same command again: it continues where it stopped (an
+  # implementation from its last completed step).
+  # 2026-11-22: stopped at 180.33 USD with four of five implementations queued; c001_P03 had
+  # passed review and continues with the performance consult.
   usd_per_cycle: 180
   usd_per_month: 180
   usd_total: 180

@@ -22,6 +22,9 @@ import anthropic
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 FALLBACK_MODELS = ("claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-5", "claude-opus-5",
                    "claude-sonnet-5-5")
+# Output limit of every model in config/swarm.yaml on the Messages API (models overview, checked
+# 2026-11-22). Only the tokens produced are billed, so a cut-off reply is retried at this limit.
+MAX_OUTPUT = 128000
 
 
 class BudgetExceeded(RuntimeError):
@@ -168,14 +171,18 @@ class LLM:
         return msg
 
     # ------------------------------------------------------------------ single calls
-    def call(self, role: str, system: str, user: str, schema: dict | None = None, tag: str = ""):
-        """Returns text, or the parsed object when `schema` is given."""
+    def call(self, role: str, system: str, user: str, schema: dict | None = None, tag: str = "",
+             max_tokens: int | None = None):
+        """Returns text, or the parsed object when `schema` is given. A reply cut off at the role's
+        limit is asked for once more at the models' maximum (`max_tokens` sets the first limit)."""
         if self.mock:
             return self.mock.respond(role, user, schema, tag)
         params = self._params(role, system, user, schema)
+        if max_tokens:
+            params["max_tokens"] = max_tokens
         msg = self._live(params, role, tag)
-        if msg.stop_reason == "max_tokens" and params["max_tokens"] < 64000:
-            params["max_tokens"] = 64000
+        if msg.stop_reason == "max_tokens" and params["max_tokens"] < MAX_OUTPUT:
+            params["max_tokens"] = MAX_OUTPUT
             msg = self._live(params, role, tag + "#retry")
         return self._finish(_text(msg), schema, tag)
 
@@ -250,7 +257,7 @@ class LLM:
         # A run stopped during the live retries below (at the spending cap, say) reads these results
         # again when it resumes; they are written to the ledger only the first time.
         already = rec.get("ledgered", False)
-        out, redo = {}, []
+        out, redo, cut = {}, [], set()
         for res in list(self.client.messages.batches.results(rec["batch_id"])):
             k = ids.get(res.custom_id)
             if k is None or k not in items:
@@ -263,6 +270,8 @@ class LLM:
                 self.ledger.add(msg.model, msg.usage, role, f"{phase_tag}:{k}", self.cycle, batch=True)
             if msg.stop_reason in ("refusal", "max_tokens"):
                 redo.append(k)
+                if msg.stop_reason == "max_tokens":
+                    cut.add(k)
                 continue
             try:
                 out[k] = self._finish(_text(msg), schema, k)
@@ -273,7 +282,8 @@ class LLM:
             rec_file.write_text(json.dumps(rec))
         for k in redo:                                   # live retry (with fallbacks, larger limit)
             try:
-                out[k] = self.call(role, system, items[k], schema, tag=f"{phase_tag}:{k}#live")
+                out[k] = self.call(role, system, items[k], schema, tag=f"{phase_tag}:{k}#live",
+                                   max_tokens=MAX_OUTPUT if k in cut else None)
             except (Refused, ValueError) as e:
                 print(f"  {phase_tag}:{k} skipped: {e}", flush=True)
         rec_file.rename(rec_file.with_suffix(".done.json"))

@@ -532,10 +532,12 @@ Things to know:
   whichever limit tripped) and `costs` still reports everything spent up to then. To
   continue: add credit, raise the three `budget` numbers in `config/trial2.yaml`, and run
   the same command; it resumes at the phase where it stopped. An implementation cut off by
-  the stop starts over (its partial cost stays in the ledger under the same algorithm),
-  which is why the second trial implements one algorithm at a time. If the account runs
-  out before the cap is reached, the API refuses the next request and the run stops the
-  same way (`STOPPED: the API refused ...`), to be resumed after adding credit.
+  the stop continues from its last completed step (first version, review round, repair
+  round or optimisation pass; saved in `state/implementation_progress/`): only the step
+  that was cut off is done again, and its partial cost stays in the ledger under the same
+  algorithm. If the account runs out before the cap is reached, the API refuses the next
+  request and the run stops the same way (`STOPPED: the API refused ...`), to be resumed
+  after adding credit.
 * **Duration.** Single-shot phases go through the Batches API (half price). A batch
   usually returns within an hour but can take up to a day, and a trial submits seven or
   eight of them in sequence. The first trial took 6 h 32 min; the second has more
@@ -1014,8 +1016,11 @@ queries its value erodes; and the ten-centimetre criterion is evaluated on the S
   stops cleanly and can be resumed after you raise the limit. A limit is checked before
   each call or batch, so work in flight can overshoot by a few dollars. If the API refuses
   a request because the account has no credit left, the swarm stops the same way and
-  resumes when re-run after credit is added. Work cut off by a stop is redone on resume:
-  a phase's batch is picked up where it was, an implementation starts over.
+  resumes when re-run after credit is added. On resume a phase's batch is picked up where
+  it was, and an implementation continues from its last completed step: a first version,
+  review round, repair round or optimisation pass cut off by the stop is done again, the
+  steps before it are not. A cut-off first version or repair is redone by an implementer
+  who is told that files from the stopped attempt are already there.
 * The ledger is a local estimate. The Console usage page is authoritative.
 * Single-shot phases (propose, critique, revise, moderate, post-mortem, classify,
   seminar) go through the Message Batches API at half price when
