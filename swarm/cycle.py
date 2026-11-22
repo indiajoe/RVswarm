@@ -11,6 +11,9 @@
     python -m swarm.cycle move --to DIR   move proposers or families to another swarm (swarm/transfer.py)
     python -m swarm.cycle archive NAME [--reset [--keep-literature]]
                                           keep workspace/ and state/ in trials/NAME (swarm/trials.py)
+    python -m swarm.cycle codelib [--check vNNN|dev]
+                                          releases of the code library (swarm/codelib.py); re-run a
+                                          release's audit and tests
 """
 from __future__ import annotations
 
@@ -41,7 +44,7 @@ from harness import cache as hcache
 from harness import config as hconfig
 from harness import promote
 
-from . import prompts, registry
+from . import codelib, prompts, registry
 from .llm import LLM, AccountExhausted, BudgetExceeded, Refused
 from .tools import ROOT, WORKSPACE, Toolset, run_toy, toy_fingerprint
 
@@ -49,7 +52,7 @@ STATE = ROOT / "state"
 STATE_FILE = STATE / "swarm_state.json"
 LOCAL_CFG = ROOT / "config" / "local_swarm.yaml"      # this swarm's own settings (not tracked by git)
 PHASES = ["sync_results", "literature", "postmortem", "seminar", "propose", "classify", "debate",
-          "moderate", "implement", "crosspollinate", "digest", "submit"]
+          "moderate", "implement", "toolsmith", "crosspollinate", "digest", "submit"]
 RESULT_KEYS = ("status", "rms_raw_daily", "rms_null_daily", "min_transfer", "max_transfer",
                "effective_rms", "gate_pass", "gate_reasons", "meets_target", "run_dir", "improvement_over_raw")
 _reg_lock = threading.Lock()
@@ -189,6 +192,15 @@ def _code_sha(alg_dir: Path) -> str:
             continue
         h.update(rel.as_posix().encode() + b"\0" + f.read_bytes() + b"\0")
     return h.hexdigest()
+
+
+def _finite(x) -> float | None:
+    """A non-negative finite number, or None."""
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return None
+    return v if math.isfinite(v) and v >= 0 else None
 
 
 def last_critiques(d: Path) -> list[Path]:
@@ -836,10 +848,13 @@ class Cycle:
         log(f"moderate: selected {len(chosen)} of {len(cands) + len(forced)}")
 
     # ---- implementation -------------------------------------------------------------------------
-    def _alg_files(self, alg_dir: Path, reused_from: str | None = None) -> str:
+    def _alg_files(self, alg_dir: Path, reused_from: str | None = None, library: str | None = None) -> str:
+        """The code and notes the reviewers read. Library modules copied in from the code library (only
+        for an algorithm pinned to a release) appear as their documented interfaces."""
+        lib = lambda p: bool(library) and p.name.startswith("lib_") and p.suffix == ".py"
         parts = []
         for p in sorted(alg_dir.iterdir()):
-            if p.suffix in (".py", ".yaml", ".md") and p.name not in ("SPEC.md", "REVIEW.md"):
+            if p.suffix in (".py", ".yaml", ".md") and p.name not in ("SPEC.md", "REVIEW.md") and not lib(p):
                 parts.append(f"===== {p.name} =====\n{read(p, 60000)}")
         if (alg_dir / "native").is_dir():
             for p in sorted((alg_dir / "native").iterdir()):
@@ -851,9 +866,48 @@ class Cycle:
                          f"not part of this review). What it returns, from reduce.py:\n{reduction_doc(red, 4000)}")
         elif red.is_dir():
             for p in sorted(red.rglob("*")):
-                if p.is_file() and "__pycache__" not in p.parts:
+                if p.is_file() and "__pycache__" not in p.parts and not (p.parent == red and lib(p)):
                     parts.append(f"===== reduction/{p.relative_to(red)} =====\n{read(p, 60000)}")
+        if library:
+            for d, label in ((alg_dir, ""), (red, "reduction/")):
+                if d.is_dir() and not (d == red and reused_from) and codelib.modules(d):
+                    parts.append(f"===== {label}lib_*.py: code library, release {library} (interfaces only; reviewed "
+                                 f"when released, not part of this review) =====\n{codelib.interface(d, library)}")
         return "\n\n".join(parts)
+
+    @staticmethod
+    def _apply_resources(alg_dir: Path, rec) -> str:
+        """Set algorithm.yaml's resource request to the performance engineer's recommendation, within the
+        harness's caps. -> the changes made, for REVIEW.md ('' if none)."""
+        if not isinstance(rec, dict):
+            return ""
+        caps = hconfig.load()["resources"]
+        new = {}
+        try:
+            if rec.get("cpus") is not None:
+                new["cpus"] = int(min(max(int(rec["cpus"]), 1), int(caps["max_cpus"])))
+            if rec.get("mem_gb") is not None:
+                new["mem_gb"] = int(min(max(int(math.ceil(float(rec["mem_gb"]))), 4), int(caps["max_mem_gb"])))
+            if rec.get("hours") is not None and math.isfinite(float(rec["hours"])):
+                new["hours"] = float(min(max(float(rec["hours"]), 0.1), float(caps["max_hours"]["screen"])))
+            if rec.get("parallel_runs") is not None:
+                new["parallel_runs"] = bool(rec["parallel_runs"])
+        except (TypeError, ValueError, KeyError):
+            return ""
+        mf = alg_dir / "algorithm.yaml"
+        try:
+            man = (yaml.safe_load(mf.read_text()) if mf.exists() else {}) or {}
+        except yaml.YAMLError:
+            man = {}
+        man = man if isinstance(man, dict) else {}
+        res = dict(man.get("resources") or {}) if isinstance(man.get("resources"), dict) else {}
+        changed = {k: (res.get(k), v) for k, v in new.items() if res.get(k) != v}
+        if not changed:
+            return ""
+        res.update(new)
+        man["resources"] = res
+        mf.write_text(yaml.safe_dump(man, sort_keys=False))
+        return ", ".join(f"{k} {a if a is not None else '(unset)'} -> {b}" for k, (a, b) in changed.items())
 
     @staticmethod
     def _missing_requirements(p: dict) -> list[str]:
@@ -902,12 +956,9 @@ class Cycle:
             self.save()
             return "implementation_failed"
         extra_read = [f"algorithms/{reused}"] if reused else []
-        ts = Toolset(read_roots=["docs", "literature"] + refs + [f"algorithms/{x}" for x in parents] + extra_read,
-                     write_roots=[f"algorithms/{pid}"], alg_dir=alg_dir, allow_tests=True,
-                     read_only={f"algorithms/{pid}/reduction": f"the reduction step reused unchanged from {reused}"}
-                     if reused else None)
         review, num, toy_ok, toy_report = {}, {}, False, ""
         use_num, use_perf = self.c.get("numerics_review", True), self.c.get("performance_review", True)
+        batch_rev = bool(self.cfg["api"].get("batch_reviews", True))     # reviews at half price, minutes slower
         max_rounds = self.c["implement_fix_rounds"]
         backup = STATE / "pre_optimisation" / pid       # the reviewed code, kept while it is being optimised
         perf, perf_note, before, rnd = None, "", None, 0
@@ -921,12 +972,41 @@ class Cycle:
             log(f"implement {pid}: saved progress unreadable ({e}); starting over")
             prog = None
         reviewed = None                                  # a saved verdict to continue from
+        # The code library: an implementation is pinned to the release that is current when it starts
+        # (none for one that started before the library existed), so a later release never changes it.
+        lib_ver = (prog.get("library") if prog is not None else
+                   (codelib.latest() if (self.cfg.get("codelib") or {}).get("enabled") else None))
+        lib_read = ["codelib/README.md", "codelib/CATALOG.md", f"codelib/releases/{lib_ver}"] if lib_ver else []
+
+        def sync_lib() -> str:
+            """Copy in exactly the library modules the code imports; before every test run and review."""
+            if not lib_ver:
+                return ""
+            notes = [codelib.sync_note(codelib.sync(alg_dir, lib_ver), f"algorithms/{pid}/")]
+            if (alg_dir / "reduction").is_dir() and not reused:
+                notes.append(codelib.sync_note(codelib.sync(alg_dir / "reduction", lib_ver),
+                                               f"algorithms/{pid}/reduction/"))
+            return "\n".join(n for n in notes if n)
+
+        def lib_used() -> list[str]:
+            """Library modules in this algorithm's own code (a reused reduction step brings its own)."""
+            if not lib_ver:
+                return []
+            names = set(codelib.modules(alg_dir))
+            if (alg_dir / "reduction").is_dir() and not reused:
+                names |= set(codelib.modules(alg_dir / "reduction"))
+            return sorted(names)
+
+        ts = Toolset(read_roots=["docs", "literature"] + refs + [f"algorithms/{x}" for x in parents] + extra_read
+                     + lib_read, write_roots=[f"algorithms/{pid}"], alg_dir=alg_dir, allow_tests=True,
+                     read_only={f"algorithms/{pid}/reduction": f"the reduction step reused unchanged from {reused}"}
+                     if reused else None, reserved_names=codelib.RESERVED, before_tests=sync_lib)
 
         def save_progress(stage: str, **extra) -> None:
             prog_file.parent.mkdir(parents=True, exist_ok=True)
             tmp = prog_file.with_suffix(".tmp")
             tmp.write_text(json.dumps(dict(stage=stage, round=rnd, max_rounds=max_rounds, perf=perf,
-                                           perf_note=perf_note, before=before, **extra), indent=1))
+                                           perf_note=perf_note, before=before, library=lib_ver, **extra), indent=1))
             tmp.replace(prog_file)
 
         def write_review() -> None:
@@ -970,7 +1050,8 @@ class Cycle:
                 # files already here are from an attempt that was stopped before its first review
                 again = (alg_dir / "algorithm.py").exists() or (alg_dir / "IMPLEMENTATION_NOTES.md").exists()
                 self.llm.agent("implement", self.system,
-                               prompts.implement_prompt(pid, parents, (red_mode, red_src), resumed=again), ts,
+                               prompts.implement_prompt(pid, parents, (red_mode, red_src), resumed=again,
+                                                        library=lib_ver), ts,
                                self.c["implement_max_turns"], tag=f"{self.tag('implement')}:{pid}")
                 save_progress("written")
             elif redo_optimise:
@@ -981,15 +1062,16 @@ class Cycle:
                     review, num = reviewed["review"], reviewed["num"]
                     toy_ok, toy_report, passed = reviewed["toy_ok"], reviewed["toy_report"], reviewed["passed"]
                     fix_started = reviewed["code_sha"] != _code_sha(alg_dir)
-                    spec, files = read(alg_dir / "SPEC.md", 40000), self._alg_files(alg_dir, reused)
+                    spec, files = read(alg_dir / "SPEC.md", 40000), self._alg_files(alg_dir, reused, lib_ver)
                     reviewed = None
                 else:
                     if reused:
                         self._vendor_reduction(reused, alg_dir)      # read-only for the agent; checked anyway
+                    sync_lib()
                     if not (alg_dir / "algorithm.py").exists():
                         toy_ok, toy_report = False, "algorithm.py was never written"
                     else:
-                        self._fix_manifest(alg_dir, p, reused)
+                        self._fix_manifest(alg_dir, p, reused, lib_ver)
                         toy_report, toy_ok = run_toy(alg_dir)
                     if before is not None:               # first test after the optimisation pass
                         after = toy_fingerprint(alg_dir)
@@ -1002,15 +1084,19 @@ class Cycle:
                                        f"before and after: {change}. An optimisation must change results by "
                                        "rounding only.")
                         before = None
-                    spec, files = read(alg_dir / "SPEC.md", 40000), self._alg_files(alg_dir, reused)
-                    with ThreadPoolExecutor(2) as ex:    # code reviewer and numerical analyst, independently
-                        f_rev = ex.submit(self.llm.call, "review", self.system, prompts.review_prompt(
-                            pid, spec, files, toy_report), prompts.REVIEW_SCHEMA, f"{self.tag('review')}:{pid}#{rnd}")
-                        f_num = ex.submit(self.llm.call, "numerics", self.system, prompts.numerics_prompt(
-                            pid, spec, files, toy_report), prompts.NUMERICS_SCHEMA,
-                            f"{self.tag('numerics')}:{pid}#{rnd}") if use_num else None
-                        review = f_rev.result()
-                        num = f_num.result() if f_num else {"verdict": "pass", "numerical_issues": [], "summary": "not run"}
+                    spec, files = read(alg_dir / "SPEC.md", 40000), self._alg_files(alg_dir, reused, lib_ver)
+                    uses_lib = bool(lib_used())
+                    # code reviewer and numerical analyst, independently; one batch (half price) or live
+                    reqs = {"review": {"role": "review", "system": self.system, "schema": prompts.REVIEW_SCHEMA,
+                                       "user": prompts.review_prompt(pid, spec, files, toy_report, uses_lib),
+                                       "tag": f"{self.tag('review')}:{pid}#{rnd}"}}
+                    if use_num:
+                        reqs["numerics"] = {"role": "numerics", "system": self.system, "schema": prompts.NUMERICS_SCHEMA,
+                                            "user": prompts.numerics_prompt(pid, spec, files, toy_report, uses_lib),
+                                            "tag": f"{self.tag('numerics')}:{pid}#{rnd}"}
+                    got = self.llm.call_set(reqs, f"{self.tag('reviews')}:{pid}#{rnd}", batch=batch_rev)
+                    review = got["review"]
+                    num = got.get("numerics") or {"verdict": "pass", "numerical_issues": [], "summary": "not run"}
                     review["numerical_issues"] = num.get("numerical_issues", [])
                     if num["verdict"] == "fix" and review["verdict"] == "pass":
                         review["verdict"] = "fix"
@@ -1019,17 +1105,36 @@ class Cycle:
                     save_progress("reviewed", passed=passed, review=review, num=num, toy_ok=toy_ok,
                                   toy_report=toy_report, code_sha=_code_sha(alg_dir))
                 if passed and use_perf and perf is None:
-                    perf = self.llm.call("performance", self.system, prompts.performance_prompt(
-                        pid, spec, files, toy_report), prompts.PERFORMANCE_SCHEMA,
-                        tag=f"{self.tag('performance')}:{pid}")
+                    perf = self.llm.call_set({"performance": {
+                        "role": "performance", "system": self.system, "schema": prompts.PERFORMANCE_SCHEMA,
+                        "user": prompts.performance_prompt(pid, spec, files, toy_report, bool(lib_used())),
+                        "tag": f"{self.tag('performance')}:{pid}"}}, f"{self.tag('performance')}:{pid}",
+                        batch=batch_rev)["performance"]
+                    # The optimisation pass (an implementer pass and a fresh review) costs API money: run it only
+                    # when the engineer's estimate of the cluster time at stake reaches the threshold.
+                    est = _finite(perf.get("estimated_core_hours_screen"))
+                    need = float(self.c.get("optimise_min_core_hours", 0) or 0)
+                    wants = perf["verdict"] == "optimise" and bool(perf.get("changes"))
+                    run_pass = wants and est is not None and est >= need
                     perf_note = (f"\n\n## Performance engineer\n\nVerdict: **{perf['verdict']}**. {perf.get('summary', '')}\n\n"
                                  f"- recommended resources: {perf.get('recommended_resources')}\n"
                                  f"- estimated CPU time of a screen evaluation: {perf.get('estimated_core_hours_screen')} core-hours\n"
                                  + "\n".join(f"- [performance] {c}" for c in perf.get("changes", [])))
+                    if wants and not run_pass:
+                        perf_note += ("\n\nThe optimisation pass was not run: the estimated CPU time of a screen "
+                                      f"evaluation ({'not given' if est is None else f'{est:g} core-hours'}) is below "
+                                      f"the threshold of {need:g} core-hours (`cycle.optimise_min_core_hours`), so the "
+                                      "cluster time it could save does not justify the cost of the pass and of a "
+                                      "second review.")
+                    applied = self._apply_resources(alg_dir, perf.get("recommended_resources"))
+                    if applied:
+                        perf_note += f"\n\nResource request in `algorithm.yaml` set to the engineer's recommendation: {applied}."
                     write_review()
-                    if perf["verdict"] == "optimise" and perf.get("changes"):
+                    if run_pass:
                         optimise()
                         continue
+                    save_progress("reviewed", passed=passed, review=review, num=num, toy_ok=toy_ok,
+                                  toy_report=toy_report, code_sha=_code_sha(alg_dir))
                 if passed or review["verdict"] == "reject" or rnd >= max_rounds:
                     break
                 if not toy_ok:
@@ -1064,14 +1169,16 @@ class Cycle:
             status = "implementation_failed"
         with _reg_lock:
             p["status"] = status
+            if lib_ver:
+                p["library"], p["library_modules"] = lib_ver, lib_used()
         self.save()
         prog_file.unlink(missing_ok=True)
         return status
 
     @staticmethod
-    def _fix_manifest(alg_dir: Path, p: dict, reused: str | None = None) -> None:
+    def _fix_manifest(alg_dir: Path, p: dict, reused: str | None = None, library: str | None = None) -> None:
         """Make sure algorithm.yaml exists, parses and carries the registry's family id (and, for the
-        humans, where a reduction step comes from)."""
+        humans, where a reduction step comes from and which code-library release the code uses)."""
         mf = alg_dir / "algorithm.yaml"
         try:
             man = yaml.safe_load(mf.read_text()) if mf.exists() else {}
@@ -1085,6 +1192,11 @@ class Cycle:
             man["reduction"] = f"reuse {reused}" if reused else "own"
         else:
             man.pop("reduction", None)
+        own_lib = codelib.modules(alg_dir) or (not reused and codelib.modules(alg_dir / "reduction"))
+        if library and own_lib:
+            man["library"] = f"code library release {library}"
+        else:
+            man.pop("library", None)
         mf.write_text(yaml.safe_dump(man, sort_keys=False))
 
     def implement(self) -> None:
@@ -1119,6 +1231,166 @@ class Cycle:
         with ThreadPoolExecutor(self.cfg["api"]["max_concurrency"]) as ex:
             results = list(ex.map(self._implement_one, todo))
         log("implement: " + ", ".join(f"{k}={v}" for k, v in Counter(results).items()))
+
+    # ---- the code library (swarm/codelib.py) ----------------------------------------------------
+    def _lib_eligible(self) -> list[str]:
+        """Algorithms of this swarm whose implementation passed review (queued or evaluated, not crashed on
+        the cluster, not moved away), oldest first. Hand-written baselines and canaries are not harvested.
+        Evaluation results play no part: the library is chosen for reuse, not for scores."""
+        out = []
+        for pid, p in self.reg["proposals"].items():
+            st = str(p.get("status") or "")
+            if (pid.startswith(("baseline_", "canary_")) or p.get("moved_to")
+                    or not st.startswith(("queued:", "evaluated:"))
+                    or not (WORKSPACE / "algorithms" / pid / "algorithm.py").is_file()):
+                continue
+            out.append(pid)
+        return sorted(out, key=lambda x: (self.reg["proposals"][x].get("cycle") or 0, x))
+
+    def _library_reviews(self, base: str | None, checks: str, rnd: int) -> dict:
+        """Code reviewer and numerical analyst on the changes to the library (one batch, or live)."""
+        material = codelib.review_material(base, codelib.DEV)
+        mk = lambda kind, user: {"role": "codelib_review", "system": self.system, "user": user,
+                                 "schema": prompts.CODELIB_REVIEW_SCHEMA, "tag": f"{self.tag(kind)}:library#{rnd}"}
+        got = self.llm.call_set({"review": mk("codelib_review", prompts.codelib_review_prompt(material, checks)),
+                                 "numerics": mk("codelib_numerics", prompts.codelib_numerics_prompt(material, checks))},
+                                f"{self.tag('codelib_reviews')}:library#{rnd}",
+                                batch=bool(self.cfg["api"].get("batch_reviews", True)))
+        r, n = got["review"], got["numerics"]
+        verdict = ("reject" if r["verdict"] == "reject" else
+                   "pass" if r["verdict"] == "pass" and n["verdict"] == "pass" else "fix")
+        return {"verdict": verdict, "summary": f"Code reviewer: {r.get('summary', '')}\n\nNumerical analyst: "
+                f"{n.get('summary', '')}", "issues": [f"[code reviewer] {i}" for i in r.get("issues", [])]
+                + [f"[numerical analyst] {i}" for i in n.get("issues", [])], "review": r, "numerics": n}
+
+    def _library_review_md(self, v: dict, rnd: int) -> str:
+        L = [f"# Review of the code library changes (cycle {self.n}, round {rnd + 1})", "",
+             f"Verdict: **{v['verdict']}**", "", "## Automatic checks", "", "```", v.get("checks", "").strip(), "```", ""]
+        if "review" not in v:
+            L += ["Not reviewed: the automatic checks failed.", ""]
+        for key, who in (("review", "Code reviewer"), ("numerics", "Numerical analyst")):
+            if key in v:
+                L += [f"## {who}", "", f"Verdict: {v[key]['verdict']}. {v[key].get('summary', '')}", ""]
+                L += [f"- {i}" for i in v[key].get("issues", [])] + [""]
+        return "\n".join(L)
+
+    def toolsmith(self) -> None:
+        """The next release of the code library, built from the implementations that passed review since
+        the last one: the toolsmith (an implementer-tier agent) -> automatic checks (audit, documentation,
+        stability, tests) -> code reviewer and numerical analyst -> up to `codelib.fix_rounds` repair rounds
+        -> release. Resumes from its last completed step. A failure here never stops the cycle."""
+        lc = self.cfg.get("codelib") or {}
+        if not lc.get("enabled"):
+            return
+        codelib.write_docs(self.reg)
+        state = self.reg.setdefault("codelib", {"considered": [], "releases": []})
+        prog_file = STATE / "codelib_progress.json"
+        try:
+            prog = json.loads(prog_file.read_text()) if prog_file.exists() else None
+        except (OSError, ValueError):
+            prog = None
+        if prog is not None and (prog.get("cycle") != self.n
+                                 or (prog.get("stage") != "released" and not codelib.DEV.is_dir())):
+            prog = None
+        resumed = prog is not None
+
+        def save(**kw) -> None:
+            prog.update(kw)
+            prog_file.parent.mkdir(parents=True, exist_ok=True)
+            tmp = prog_file.with_suffix(".tmp")
+            tmp.write_text(json.dumps(prog, indent=1))
+            tmp.replace(prog_file)
+
+        if prog is None:
+            new = [x for x in self._lib_eligible() if x not in set(state["considered"])]
+            new = new[-int(lc.get("max_algorithms", 16)):]
+            if len(new) < int(lc.get("min_new_algorithms", 2)):
+                log(f"toolsmith: {len(new)} new implementation(s) since the last release; the library waits for "
+                    f"{lc.get('min_new_algorithms', 2)}")
+                return
+            prog = {"cycle": self.n, "stage": "started", "round": 0, "new": new, "base": codelib.latest()}
+            codelib.prepare_dev(prog["base"])
+            save()
+        else:
+            log(f"toolsmith: continuing from saved progress (stage '{prog['stage']}', round {prog['round'] + 1})")
+        new, base = prog["new"], prog["base"]
+        readable = sorted(set(self._lib_eligible()) | set(new))
+        ts = Toolset(read_roots=["docs", "literature", "codelib/README.md", "codelib/CATALOG.md", "codelib/releases"]
+                     + [f"algorithms/{x}" for x in readable], write_roots=["codelib/dev"], library_tests=codelib.DEV)
+        turns, max_rounds = int(lc.get("max_turns", 60)), int(lc.get("fix_rounds", 2))
+        fix_resumed = resumed and prog["stage"] == "fixing"
+        outcome = ""
+        try:
+            if prog["stage"] == "started":
+                titles = {x: self.reg["proposals"].get(x, {}).get("title", "") for x in new}
+                inv = codelib.inventory([WORKSPACE / "algorithms" / x for x in new], titles)
+                self.llm.agent("toolsmith", self.system, prompts.toolsmith_prompt(new, inv, base, resumed=resumed),
+                               ts, turns, tag=f"{self.tag('toolsmith')}:library")
+                save(stage="written")
+            while True:
+                rnd = prog["round"]
+                if prog["stage"] == "fixing":
+                    self.llm.agent("toolsmith", self.system, prompts.toolsmith_fix_prompt(prog["verdict"], fix_resumed),
+                                   ts, max(10, turns // 2), tag=f"{self.tag('toolsmith_fix')}:library#{rnd}")
+                    fix_resumed = False
+                    save(stage="written", round=rnd + 1)
+                    continue
+                if prog["stage"] == "written":
+                    ch = codelib.changes(base, codelib.DEV)
+                    if not (ch["new"] or ch["changed"]):
+                        outcome = "nothing worth adding this time"
+                        state["considered"] = sorted(set(state["considered"]) | set(new))
+                        shutil.rmtree(codelib.DEV, ignore_errors=True)
+                        break
+                    checks, ok = codelib.check(codelib.DEV, base=base, timeout_s=int(lc.get("test_timeout_s", 600)))
+                    if ok:
+                        v = self._library_reviews(base, checks, rnd)
+                    else:                                # not worth a review: straight back to the toolsmith
+                        v = {"verdict": "fix", "summary": "The automatic checks failed, so the changes were not "
+                             "reviewed.", "issues": ["Automatic checks (audit, documentation, stability, tests):\n"
+                                                     + checks[-8000:]]}
+                    v["checks"] = checks
+                    (codelib.DEV / "REVIEW.md").write_text(self._library_review_md(v, rnd))
+                    save(stage="reviewed", verdict=v)
+                    continue
+                if prog["stage"] == "released":
+                    ver = prog["version"]
+                    state["considered"] = sorted(set(state["considered"]) | set(new))
+                    if not any(r.get("version") == ver for r in state["releases"]):
+                        state["releases"].append({"version": ver, "cycle": self.n, "harvested_from": new})
+                    shutil.rmtree(codelib.DEV, ignore_errors=True)
+                    outcome = f"released {ver}: {', '.join(codelib.modules(codelib.RELEASES / ver))}"
+                    break
+                v = prog["verdict"]                      # stage 'reviewed'
+                if v["verdict"] == "pass":
+                    (codelib.DEV / "REVIEW.md").unlink(missing_ok=True)
+                    last = codelib.latest()              # released already, just before a stop?
+                    m = codelib.manifest(last) if last else {}
+                    if last and (m.get("cycle"), m.get("base"), m.get("algorithms_considered")) == (self.n, base, new):
+                        ver = last
+                    else:
+                        ver = codelib.release(self.n, base, self._library_review_md(v, rnd), new)
+                    save(stage="released", version=ver)
+                    continue
+                if v["verdict"] == "reject" or rnd >= max_rounds:
+                    dest = codelib.keep_attempt(self.n, self._library_review_md(v, rnd))
+                    outcome = (f"no release: the changes did not pass review ({v['verdict']}, round {rnd + 1}); kept "
+                               f"in {dest.relative_to(WORKSPACE)}")
+                    break
+                save(stage="fixing")
+        except Refused as e:
+            outcome = f"no release: model declined ({e})"
+        except (BudgetExceeded, anthropic.AuthenticationError, anthropic.PermissionDeniedError):
+            raise
+        except Exception as e:                          # the library must never stop the cycle
+            outcome = f"no release: orchestrator error {type(e).__name__}: {e}"
+        if outcome.startswith("no release") and codelib.DEV.is_dir():
+            codelib.keep_attempt(self.n, f"# Not released (cycle {self.n})\n\n{outcome}\n")
+        state.setdefault("log", []).append({"cycle": self.n, "outcome": outcome})
+        self.save()
+        codelib.write_docs(self.reg)
+        prog_file.unlink(missing_ok=True)
+        log(f"toolsmith: {outcome}")
 
     def crosspollinate(self) -> None:
         if self.n <= self.c["independence_cycles"] or self.n % self.c["crosspollinate_every"] != 0:
@@ -1164,7 +1436,10 @@ class Cycle:
         newres = [result_line(pid, s, r) for pid, p in sorted(self.reg["proposals"].items())
                   for s, r in (p.get("results") or {}).items()]
         reqs = sorted((WORKSPACE / "diagnostic_requests").glob(f"c{self.n:03d}_*.md"))
+        lib_runs = [x["outcome"] for x in (self.reg.get("codelib") or {}).get("log", []) if x.get("cycle") == self.n]
         facts = "\n".join([
+            f"code library (workspace/codelib/CATALOG.md): latest release {codelib.latest() or 'none'}; this cycle: "
+            + ("; ".join(lib_runs) or "no toolsmith run"),
             f"cycle: {self.n}", f"date: {time.strftime('%Y-%m-%d')}",
             f"spending USD: this cycle {spent['cycle']:.2f}, this month {spent['month']:.2f}, total {spent['total']:.2f}"
             f" (limits: {self.cfg['budget']})",
@@ -1267,7 +1542,8 @@ def hold_reason(cfg: dict, st: dict) -> str | None:
 
 def init() -> None:
     for d in ("docs", "literature", "proposals", "selected", "algorithms", "results", "postmortems", "registry",
-              "human_suggestions", "diagnostic_requests", "environment_requests", "digests", "agents", "crosspollination", "seminars"):
+              "human_suggestions", "diagnostic_requests", "environment_requests", "digests", "agents", "crosspollination",
+              "seminars", "codelib"):
         (WORKSPACE / d).mkdir(parents=True, exist_ok=True)
     readme = WORKSPACE / "human_suggestions" / "README.md"
     if not readme.exists():
@@ -1289,6 +1565,7 @@ def init() -> None:
         if not (WORKSPACE / "results" / src.name).exists():
             promote.enqueue(src.name, "screen")
     registry.save(reg)
+    codelib.write_docs(reg)
     if not STATE_FILE.exists():
         save_state(load_state())
     print("initialised. Reference algorithms queued for evaluation: run bin/submit_eval.sh on the cluster.")
@@ -1388,6 +1665,12 @@ def costs(ledger: str | Path | None = None) -> None:
                   f"{money(a['performance']):>8} {tot:>8.2f}  {(reg.get(pid) or {}).get('status', '')}")
         print(f"all-in cost of one implementation: mean {sum(totals) / len(totals):.2f} USD "
               f"(lowest {min(totals):.2f}, highest {max(totals):.2f}; {len(totals)} algorithms)")
+    lib = [r for r in rows if r["role"] in ("toolsmith", "codelib_review")]
+    if lib:
+        cyc = sorted({r["cycle"] for r in lib})
+        print(f"\ncode library: {sum(r['usd'] for r in lib):.2f} USD in cycle(s) {', '.join(map(str, cyc))} "
+              f"(toolsmith {sum(r['usd'] for r in lib if r['role'] == 'toolsmith'):.2f}, its reviews "
+              f"{sum(r['usd'] for r in lib if r['role'] == 'codelib_review'):.2f})")
 
     tok = lambda k: sum(r.get(k, 0) for r in rows) / 1e6
     usd = sum(r["usd"] for r in rows)
@@ -1404,7 +1687,8 @@ def costs(ledger: str | Path | None = None) -> None:
 
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("cmd", choices=["init", "run", "loop", "status", "costs", "timing", "move", "import", "archive"])
+    ap.add_argument("cmd", choices=["init", "run", "loop", "status", "costs", "timing", "move", "import", "archive",
+                                    "codelib"])
     ap.add_argument("target", nargs="?", help="import: the bundle directory written by `move`; "
                                               "archive: a name for the copy in trials/")
     ap.add_argument("--only", choices=PHASES)
@@ -1425,9 +1709,16 @@ def main(argv=None) -> None:
                     help="archive: afterwards empty state/ and workspace/ and run init (the next run is cycle 1)")
     ap.add_argument("--keep-literature", action="store_true",
                     help="archive --reset: keep workspace/literature, so cycle 1 skips the literature build")
+    ap.add_argument("--check", metavar="VERSION",
+                    help="codelib: run the audit, documentation checks and tests of a release again (vNNN, or dev)")
     a = ap.parse_args(argv)
     if a.cmd == "init":
         return init()
+    if a.cmd == "codelib":
+        print(codelib.status())
+        if a.check:
+            sys.exit(codelib.check_cli(a.check))
+        return
     if a.cmd == "status":
         return status()
     if a.cmd == "costs":

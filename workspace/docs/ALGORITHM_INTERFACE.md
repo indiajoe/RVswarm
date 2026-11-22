@@ -14,6 +14,7 @@ An algorithm lives in `workspace/algorithms/<alg_id>/`:
 | `algorithm.yaml` | name, family, resource request (below) |
 | `native/` (optional) | C, C++, Fortran or Julia sources called from `algorithm.py` (section 5a) |
 | `reduction/` (optional) | a preliminary reduction step, `reduce.py` with `reduce(ctx)` (section 2a) |
+| `lib_*.py` (optional) | modules of the swarm's code library, copied in by the orchestrator (section 5b) |
 | `IMPLEMENTATION_NOTES.md` | what was built, every deviation from the spec and why |
 
 ```yaml
@@ -253,6 +254,21 @@ Which languages are enabled is decided by the human maintainers; the audit repor
 language that is not enabled, and it can be requested like a package. The toy self-test
 (`run_tests`) builds and runs native code exactly as the cluster does.
 
+## 5b. The code library
+
+Each swarm keeps a library of reviewed, tested building blocks in `workspace/codelib/`
+(observing geometry, robust statistics, regression with cross-validation, CCF utilities
+and the like), harvested by a toolsmith from implementations that passed review and
+reviewed by a code reviewer and a numerical analyst before each release.
+`codelib/CATALOG.md` lists what the latest release offers; `codelib/README.md` gives the
+rules. An algorithm imports a library module by name (`from lib_stats import ...`).
+Before every test run and review the orchestrator copies the modules it imports (and the
+library modules those import) from the release that was current when its implementation
+started into its directory, and into `reduction/` for imports there. They are then
+ordinary local modules: audited, hashed and run with the algorithm, and never changed by
+a later release. File names `lib_*.py` are reserved for these copies. The library is pure
+Python and follows the rules of section 5.
+
 ## 6. How an evaluation is scored (fixed; proposers and implementers have no say)
 
 1. Your code runs on the data as it is.
@@ -294,9 +310,12 @@ Before an implementation is queued for the cluster it is examined by three indep
 agents that did not write it: a **code reviewer** (integrity, fidelity to the
 specification, correctness), a **numerical analyst** (indexing, precision, conditioning,
 convergence, bad values) and, once those two pass it, a **performance engineer** (CPU
-time, resource request). Performance changes must leave the results unchanged; the
-harness compares the test output before and after. Their findings are in
-`algorithms/<alg_id>/REVIEW.md`.
+time, resource request). The engineer's resource request is written into
+`algorithm.yaml`. Its code changes are made in an optimisation pass only when the CPU
+time at stake is large enough to be worth that pass; they must leave the results
+unchanged, and the harness compares the test output before and after. Library modules
+(section 5b) are reviewed when the library is released; these reviewers see only their
+documented interfaces. All findings are in `algorithms/<alg_id>/REVIEW.md`.
 
 ## 7. Local self-test available to implementers
 

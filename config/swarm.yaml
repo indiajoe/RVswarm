@@ -28,12 +28,17 @@ roles:
   review:          {model: implementer, effort: high,   max_tokens: 96000}   # longest reply in trial 2: 29000
   numerics:        {model: implementer, effort: high,   max_tokens: 96000}   # numerical analyst (skeptic of the code); trial 2: 35000-56000
   performance:     {model: implementer, effort: high,   max_tokens: 32000}   # performance engineer (CPU time)
+  toolsmith:       {model: implementer, effort: high,   max_tokens: 64000}   # builds the code library (codelib: below)
+  codelib_review:  {model: implementer, effort: high,   max_tokens: 96000}   # code reviewer and numerical analyst of the library
   classify:        {model: routine,     effort: low,    max_tokens: 4000}
   minutes:         {model: routine,     effort: medium, max_tokens: 8000}
   digest:          {model: clerical,    effort: medium, max_tokens: 8000}
 
 api:
   use_batches: true          # single-shot phases go through the Message Batches API (half price, slower)
+  batch_reviews: true        # with use_batches: the reviews of each implementation (code reviewer, numerical
+                             # analyst, performance engineer) and of the code library go through it too. Saves
+                             # about 5 USD per implementation; adds the batch's wait (usually minutes) per round
   batch_poll_seconds: 60
   batch_max_wait_hours: 26
   max_concurrency: 6         # parallel live requests / parallel implementer agents
@@ -92,9 +97,14 @@ cycle:
   implement_max_turns: 70        # tool turns for the first implementation pass (trial: one of four hit 45)
   implement_fix_rounds: 4        # review -> fix rounds; each fix pass gets half the turns above
   numerics_review: true          # a numerical analyst reviews the code in every round, next to the code reviewer
-  performance_review: true       # once the code passes, a performance engineer is consulted; if it asks for
-                                 # changes the implementer makes one optimisation pass and the code is reviewed
-                                 # again (if that review fails, the reviewed un-optimised code is used)
+  performance_review: true       # once the code passes, a performance engineer is consulted. Its resource request
+                                 # is written into algorithm.yaml. If it asks for code changes and the CPU time at
+                                 # stake reaches optimise_min_core_hours, the implementer makes one optimisation
+                                 # pass and the code is reviewed again (if that review fails, the reviewed
+                                 # un-optimised code is used)
+  optimise_min_core_hours: 4     # the engineer's estimate of one screen evaluation, in core-hours. Trial 2: its
+                                 # estimates were 0.03 to 0.8, yet the passes and the reviews after them cost
+                                 # 6 to 18 USD per algorithm, mostly to change the resource request
   max_postmortems_per_cycle: 16
   submit_command: ""             # e.g. "bin/submit_eval.sh" if this host has sbatch, or an ssh command
 
@@ -142,6 +152,20 @@ scope:
 
 skeptics: [skeptic_statistics, skeptic_physics, skeptic_instrument]
 moderators: 2
+
+# This swarm's code library (workspace/codelib/, RUNBOOK section 7.1): reviewed, tested building blocks
+# that implementers import instead of writing the same code again. After the implementations of a cycle a
+# toolsmith (implementer tier) harvests code that several of them wrote separately; a code reviewer and a
+# numerical analyst review it; then it is released. Each implementation is pinned to the release that was
+# current when it started, and the modules it imports are copied into its directory.
+codelib:
+  enabled: true
+  min_new_algorithms: 2      # the toolsmith works only when at least this many implementations passed
+                             # review since the last release
+  max_algorithms: 16         # at most this many of them (the most recent) per run
+  max_turns: 60              # tool turns of the toolsmith; each repair round gets half
+  fix_rounds: 2              # review -> repair rounds before the attempt is set aside
+  test_timeout_s: 600        # the library's tests run on the orchestrator host and must take seconds
 
 # Published methods reproduced as reference points in the first cycle (in addition
 # to the three hand-written baselines shipped with the harness).

@@ -488,6 +488,12 @@ def import_bundle(bundle: str) -> None:
                     e["family"] = fam_map.get(e0["family"], e0["family"])
                 e["parents"] = [id_map.get(x, f"{src}:{x}") for x in e0.get("parents") or []]
                 e["origin_results"], e["results"], e["postmortems"] = e0.get("results") or {}, {}, []
+                # code-library modules travel inside the algorithm's directory; the release they came from is
+                # one of the source swarm's, not of this swarm's library (swarm/codelib.py)
+                lib = e.pop("library", None)
+                e.pop("library_modules", None)
+                if lib:
+                    e["library_origin"] = f"release {lib} of swarm {src}'s code library"
                 for k in ("title", "decision", "summary"):
                     if isinstance(e.get(k), str):
                         e[k] = rw(e[k])
@@ -511,6 +517,8 @@ def import_bundle(bundle: str) -> None:
                         y = {}
                     y = y if isinstance(y, dict) else {}
                     y["family"] = e.get("family")
+                    if lib and y.get("library"):
+                        y["library"] = e["library_origin"]
                     mf.write_text(yaml.safe_dump(y, sort_keys=False))
                 for pm in sorted((files / "postmortems").glob(f"{old}__*.md")):
                     dst = WORKSPACE / "postmortems" / f"{new}__{pm.stem.split('__', 1)[1]}-in-swarm-{src}.md"

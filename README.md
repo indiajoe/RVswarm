@@ -15,7 +15,9 @@ months (RUNBOOK section 11). Once their CPU cost is known, proposers or whole fa
 methods can be moved between swarms, for example to run fast and slow methods at
 different paces (RUNBOOK section 3.6). An expensive first step that later methods can
 build on, such as line-by-line RVs, can be declared as a reduction step: it is computed
-once per data set and reused (RUNBOOK section 10.2).
+once per data set and reused (RUNBOOK section 10.2). Each swarm also grows a code library
+of reviewed, tested building blocks harvested from its implementations, which later
+implementations import and which can be used on their own (RUNBOOK section 7.1).
 
 **Start with [`RUNBOOK.md`](RUNBOOK.md).** It covers setup, validation, running,
 monitoring, steering and the integrity design.

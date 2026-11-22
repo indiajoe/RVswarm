@@ -38,7 +38,7 @@ Contents
  │ implementers (tools, toy self-test) ─► algorithms/…  │      │   pre-check: scatter below  │
  │ code reviewer + numerical analyst, then              │      │     pipeline? else stop     │
  │ performance engineer ─► REVIEW.md ──────────────────tickets─►│   run on data + hidden      │
- │                                                      │      │     planets (1-2 times)     │
+ │ toolsmith ─► codelib/ (reviewed building blocks)     │      │     planets (1-2 times)     │
  │                                                      │      │   score, write report.md    │
  │ proposers ◄─ results/…/report.md ◄──────────────────────────── results/<alg>/<stage>_NN/  │
  │   └► postmortems/*.md ─► seminar ─► next proposals   │      └─────────────────────────────┘
@@ -78,12 +78,13 @@ a result directory (`workspace/results/<id>/<stage>_NN/`).
 | `config/trial.yaml`, `config/trial2.yaml` | overlays for the short capped trial runs (section 6.0) | you |
 | `trials/<name>/` | finished trials kept read-only: copies of `workspace/` and `state/`, the configuration, the cost report (section 6.0; not in git) | `bin/swarm.sh archive` |
 | `baselines/` | 3 reference algorithms + 4 canary cheaters | fixed code |
-| `swarm/` | orchestrator: `cycle.py`, `llm.py`, `prompts.py`, `registry.py`, `tools.py`; `transfer.py` (timing, moving between swarms); `trials.py` (archiving a trial) | fixed code |
+| `swarm/` | orchestrator: `cycle.py`, `llm.py`, `prompts.py`, `registry.py`, `tools.py`; `transfer.py` (timing, moving between swarms); `trials.py` (archiving a trial); `codelib.py`, `codelib_runner.py` (the code library, section 7.1) | fixed code |
 | `workspace/docs/` | problem brief, data description, algorithm interface (what agents are told) | you |
 | `workspace/literature/` | method cards with citations: a curated library of 57 cards is kept in git (section 6.4) | librarian agent; the curated cards by the humans |
 | `workspace/proposals/cNNN/<id>/` | `PROPOSAL.md`, per round `CRITIQUE_rN_<skeptic>.md` and `DRAFT_rN.md`, final `SPEC.md`; `../DEBATE_SUMMARY.md` | proposers, skeptics |
 | `workspace/selected/cNNN_SELECTION.md` | what was chosen, why, quota ledger, redirects | moderators + rule |
-| `workspace/algorithms/<id>/` | `SPEC.md`, `algorithm.py`, `algorithm.yaml`, `IMPLEMENTATION_NOTES.md`, `REVIEW.md`; optional `reduction/` (a preliminary reduction step, section 10.2) | implementers, reviewer; a reused `reduction/` is copied in by the orchestrator |
+| `workspace/algorithms/<id>/` | `SPEC.md`, `algorithm.py`, `algorithm.yaml`, `IMPLEMENTATION_NOTES.md`, `REVIEW.md`; optional `reduction/` (a preliminary reduction step, section 10.2); optional `lib_*.py` (code-library modules, section 7.1) | implementers, reviewer; a reused `reduction/` and the `lib_*.py` files are copied in by the orchestrator |
+| `workspace/codelib/` | the swarm's code library: `CATALOG.md`, `README.md`, `releases/vNNN/` (never changed once written), `dev/` (the next release while it is built), `attempts/` (work that failed review) (section 7.1) | toolsmith, orchestrator |
 | `workspace/results/<id>/<stage>_NN/` | `report.md`, `metrics.json`, code snapshot | harness only |
 | `workspace/postmortems/` | proposer's reading of each result | proposers |
 | `workspace/seminars/` | multi-specialist discussions of "why did X behave like that?" | panel + minute-taker |
@@ -93,7 +94,7 @@ a result directory (`workspace/results/<id>/<stage>_NN/`).
 | `workspace/human_suggestions/` | your steering notes | **you** |
 | `workspace/diagnostic_requests/` | agents' requests for harness changes | agents → you |
 | `workspace/agents/<slot>/notebook.md` | each proposer's private notes to its future self | proposers |
-| `state/` | cycle state, spending ledger, tickets, SLURM logs, injection truth; `TIMING.md`, `moved/` and `moves.log` (moves between swarms), `sealed_diagnostics/`; `algorithm_outputs/` (full logs and arrays of every run, for you), `reduction_cache/` and `run_cache/` (section 10.2) | orchestrator, harness |
+| `state/` | cycle state, spending ledger, tickets, SLURM logs, injection truth; `TIMING.md`, `moved/` and `moves.log` (moves between swarms), `sealed_diagnostics/`; `algorithm_outputs/` (full logs and arrays of every run, for you), `reduction_cache/` and `run_cache/` (section 10.2); `implementation_progress/` and `codelib_progress.json` (work to resume after a stop) | orchestrator, harness |
 | `secrets/harness_secret.key` | seeds the hidden planets (auto-created, mode 600) | harness |
 
 ## 3. One-time setup
@@ -472,16 +473,17 @@ second). It needs the API key and the
 orchestrator host only: no cluster, no data store. Evaluation tickets are written but
 nothing has to be submitted.
 
-| | first trial, 2026-11-15 (`config/trial.yaml`) | second trial (`config/trial2.yaml`) | full run |
-|---|---|---|---|
-| proposers | 4 | 10 | 24 |
-| debate rounds | 2 | 2 | 5 |
-| ideas implemented | 3 + 1 reference reproduction | 5 | 12 (+ 6 reproductions in cycle 1) |
-| literature | built: 2 topics, 15 librarian turns | the curated library (section 6.4) | the curated library; refreshed every 6th cycle (8 topics, 40 turns) |
-| implementer turns, repair rounds | 45, 2 (the limits then) | 70, 4 | 70, 4 |
-| implementations running at once | 4 (all) | 1 | up to 6 |
-| numerical analyst, performance engineer, 1-hour cache | not yet written | yes | yes |
-| spending cap (USD) | 270 | 180 (the account held 192.17) | 1 200 per cycle |
+| | first trial, 2026-11-15 (`config/trial.yaml`) | second trial, 2026-11-21 (`config/trial2.yaml`) | third trial (`config/trial3.yaml`) | full run |
+|---|---|---|---|---|
+| proposers | 4 | 10 | 10 (cycle 2 of the same swarm) | 24 |
+| debate rounds | 2 | 2 | 2 | 5 |
+| ideas implemented | 3 + 1 reference reproduction | 5 | 5 | 12 (+ 6 reproductions in cycle 1) |
+| literature | built: 2 topics, 15 librarian turns | the curated library (section 6.4) | the same | the curated library; refreshed every 6th cycle (8 topics, 40 turns) |
+| implementer turns, repair rounds | 45, 2 (the limits then) | 70, 4 | 70, 4 | 70, 4 |
+| implementations running at once | 4 (all) | 1 | 1 | up to 6 |
+| numerical analyst, performance engineer, 1-hour cache | not yet written | yes | yes | yes |
+| reviews batched, optimisation threshold, code library | no | no (added after it; the toolsmith runs when it resumes) | yes | yes |
+| spending cap (USD) | 270 | 180 (the account held 192.17) | 200 for the cycle | 1 200 per cycle |
 
 Each kind of call runs at full size, so its cost per unit carries over to the full run.
 The first trial is kept read-only in `trials/trial1_2026-11-15/`; its cost report is
@@ -570,6 +572,30 @@ update.
 **After a trial.** Keep it and start clean with `bin/swarm.sh archive NAME --reset` (add
 `--keep-literature` to keep the library). Or keep its output as cycle 1 and continue with
 the full configuration (`unset RVSWARM_SWARM_OVERLAY`; the full limits apply).
+
+**Finishing trial 2, then trial 3.** Trial 2 stopped at its cap (180.33 USD) with four
+implementations queued and `c001_P03` waiting only for its performance consult. The
+changes of 2026-11-22 apply when it resumes: the consult goes through the Batches API
+(about 1 USD), and the cycle then ends with the new `toolsmith` phase, which builds the
+first release of the code library from the five implementations (an estimated 20 to 35
+USD; section 7.1). Add credit, set the three numbers in `config/trial2.yaml` to about 230,
+and run the same command as before. Do not archive or reset afterwards: trial 3 is cycle 2
+of the same swarm, so that its implementers can use release v001.
+
+```bash
+export RVSWARM_SWARM_OVERLAY=config/trial3.yaml     # inside the tmux session, as before
+bin/swarm.sh status          # must print cycle 2 and limits of 200 / 420 / 420
+bin/swarm.sh run 2>&1 | tee -a state/trial.log
+bin/swarm.sh costs           # compare the per-algorithm table with trial 2's
+bin/swarm.sh codelib         # releases; workspace/codelib/CATALOG.md says who used what
+```
+
+What to compare: the all-in cost and number of turns per implementation (trial 2: 24 USD on
+average without its cut-off replies, 11.57 to 41.52 USD), the review and performance
+columns (reviews are now at half price; the optimisation pass should be rare), how many
+implementations import library modules (`algorithm.yaml`, `CATALOG.md`), and the
+`code library` line. Five implementations of different ideas vary a lot in cost, so read
+the comparison as rough.
 
 ### 6.1 Dry run without spending anything
 
@@ -680,7 +706,8 @@ or none.
 | `classify` | registrar (routine) | family id, novelty score; new families when warranted |
 | `debate` | 3 skeptics review, the proposer revises; repeated `cycle.debate_rounds` (5) times (reasoning) | per-round critiques and drafts, final `SPEC.md`, `DEBATE_SUMMARY.md` |
 | `moderate` | 2 moderators rank; a fixed rule applies quotas | `SELECTION.md`: 12 ideas, redirects, seminar topics |
-| `implement` | implementer with file tools and toy self-test; then a code reviewer and a numerical analyst in parallel, up to 4 fix rounds; then a performance engineer and, if it asks, one optimisation pass with a fresh review (implementer tier) | code + notes + `REVIEW.md`; ticket for the cluster |
+| `implement` | implementer with file tools, toy self-test and the code library; then a code reviewer and a numerical analyst (one batch), up to 4 fix rounds; then a performance engineer and, if the CPU time at stake reaches `optimise_min_core_hours`, one optimisation pass with a fresh review (implementer tier) | code + notes + `REVIEW.md`; ticket for the cluster |
+| `toolsmith` | toolsmith (implementer tier) with file tools and the library's tests; then a code reviewer and a numerical analyst of the library (one batch), up to 2 repair rounds; only when at least 2 implementations passed review since the last release | the next release of `workspace/codelib/` (section 7.1) |
 | `crosspollinate` | synthesist (reasoning); every 3rd cycle after the independent phase | briefs addressed to specific proposers |
 | `digest` | reporter (clerical) | one-page summary for you |
 | `submit` | none | runs `submit_command` if configured |
@@ -721,11 +748,18 @@ How your design points are implemented:
   10 cm/s goal, conditioning, convergence, NaN handling. Either reviewer can send the
   code back. Switch: `cycle.numerics_review`.
 * **Performance engineer (a consultant)**: once the code has passed both reviewers, a
-  third agent looks for wasted CPU time and an oversized resource request. If it asks
-  for changes the implementer makes one optimisation pass, the harness compares the test
-  output before and after, and both reviewers look again. If the optimised code does not
-  pass, the reviewed un-optimised code is evaluated instead, so the consultant can never
-  cost a working implementation. Switch: `cycle.performance_review`.
+  third agent looks for wasted CPU time and an oversized resource request, and estimates
+  the CPU time of one screen evaluation. The orchestrator writes its resource request into
+  `algorithm.yaml` (within the harness caps). If it asks for code changes and its estimate
+  reaches `cycle.optimise_min_core_hours` (4 core-hours), the implementer makes one
+  optimisation pass, the harness compares the test output before and after, and both
+  reviewers look again; below that the advice is only recorded in `REVIEW.md`. If the
+  optimised code does not pass, the reviewed un-optimised code is evaluated instead, so the
+  consultant can never cost a working implementation. Switch: `cycle.performance_review`.
+  In trial 2 its estimates were 0.03 to 0.8 core-hours, while the passes and the reviews
+  after them cost 6 to 18 USD per algorithm, mostly to change the resource request.
+* **Code library**: reviewed building blocks that implementers import instead of writing
+  them again (section 7.1).
 * **Agents may request intermediate checks**: proposals list diagnostics, emitted by
   the algorithm through `ctx.metric` / `ctx.diagnostic` and printed in the result
   report. Requests for harness-side changes land in `workspace/diagnostic_requests/`
@@ -733,6 +767,57 @@ How your design points are implemented:
 * **Cheaper models for simpler work**: classification and minutes use Sonnet 5.5,
   digests use Haiku 5.5; proposing, critique, moderation, post-mortems, implementation
   and review use Fable 5.2. Change any of this under `roles:` in `config/swarm.yaml`.
+
+### 7.1 The code library
+
+The five implementations of trial 2 each wrote their own solar and observing geometry and
+their own check that injected planets survive; four wrote seasonal bases and regularised
+regression with cross-validation, three a template-based spectral reduction, all of them
+robust-statistics helpers. The code library (`workspace/codelib/`, `swarm/codelib.py`)
+turns such code into reviewed, tested building blocks that later implementations import.
+
+* **Toolsmith.** After the implementations of a cycle, if at least `codelib.min_new_algorithms`
+  (2) have passed review since the last release, a toolsmith (implementer tier) reads them --
+  starting from an inventory of every function in their code -- and writes what several of
+  them need as general, documented functions in flat modules `lib_<topic>.py`, with tests and
+  a `CHANGES.md` naming where each piece came from. Its rules are in `codelib/README.md`:
+  building blocks only, never a whole method; the rules for algorithm code (allow-listed
+  packages, no file or network access, only information in the L2 files); every function
+  documented with shapes, units and conventions; released functions keep their behaviour.
+* **Checks and review.** The orchestrator runs the audit for algorithm code on every module
+  and test file, checks that every public function is documented and that released
+  functions and parameters are still there, and runs the tests (in a subprocess, with a
+  time limit). If the checks pass, a code reviewer and a numerical analyst review the
+  changes (new files in full, changed files as diffs); otherwise the toolsmith gets the
+  failures back without a review. Up to `codelib.fix_rounds` (2) repair rounds; work that
+  still fails is kept in `codelib/attempts/cNNN/` and nothing is released that cycle.
+* **Releases.** A release `codelib/releases/vNNN/` holds the modules, tests, `CHANGES.md`,
+  the reviews and `MANIFEST.json` with the SHA-256 of every file. It is never changed: the
+  orchestrator checks it against the manifest every time it copies from it. `CATALOG.md`
+  lists the latest release's functions and which algorithms use which release.
+* **Use in algorithms.** An implementation is pinned to the latest release when it starts
+  (the pin is saved with its progress). The implementer reads the catalog and imports by
+  module name; files named `lib_*.py` are reserved. Before every self-test and every review
+  the orchestrator copies exactly the modules the code imports, and what those import, from
+  the pinned release into the algorithm's directory (and into its own `reduction/`). They
+  are then ordinary local modules, so the harness audits, hashes and runs them unchanged,
+  and a later release never alters an algorithm already implemented. Reviewers see the
+  library modules only as their documented interfaces and check that they are used as
+  documented. `algorithm.yaml` names the release.
+* **Independence and diversity.** One library per swarm (each swarm's clone has its own
+  `workspace/codelib/`), so the three swarms stay independent; an algorithm moved to
+  another swarm keeps its copies, labelled with the source swarm's release. The toolsmith
+  sees code, never evaluation results, and the library holds plumbing, not methods.
+* **Limits.** Pure Python only (native code in `native/` is not harvested). Reuse is across
+  cycles: the implementations of one cycle run side by side, so they can use only what was
+  released before they started.
+* **Outside the swarm.** A release is a folder of plain Python modules: put it on
+  `sys.path` and import. `bin/swarm.sh codelib` lists the releases;
+  `bin/swarm.sh codelib --check v003` runs a release's checks and tests again.
+* **Cost.** The toolsmith is about the size of one implementation (an estimated 20 to 35
+  USD per release with its reviews; `bin/swarm.sh costs` reports it as `code library`).
+  What it saves -- fewer turns, test runs and repairs, and less new code for the reviewers
+  -- has to be measured; trial 3 (section 6.0) is that measurement. Switch: `codelib.enabled`.
 
 ## 8. Monitoring
 
@@ -749,6 +834,7 @@ Commands:
 
 ```bash
 bin/swarm.sh status            # cycle, spending, tickets, leaderboard
+bin/swarm.sh codelib           # releases of the code library (catalog: workspace/codelib/CATALOG.md)
 bin/py.sh -m harness.promote leaderboard   # every result at every stage
 cat state/success.json                            # has the goal been met on sealed data?
 tail -f state/swarm.log
@@ -1026,11 +1112,20 @@ queries its value erodes; and the ten-centimetre criterion is evaluated on the S
   seminar) go through the Message Batches API at half price when
   `api.use_batches: true`. Batches usually finish within an hour but may take up to a
   day; set it to `false` for faster, full-price cycles.
+* With `api.batch_reviews: true` as well, the reviews of each implementation (code reviewer
+  and numerical analyst together, then the performance engineer) and of the code library
+  go through it too, each round as its own small batch: about 5 USD less per
+  implementation, at the price of the batch's wait (minutes in trial 2's debate batches)
+  in every review round. The implementer's own turns stay live: each needs the previous
+  turn's tool results, and cache hits inside batches are not guaranteed.
+* A reply cut off at its role's `max_tokens` is paid for and asked for once more at the
+  models' maximum of 128 000 tokens; the limits are set above the longest replies seen.
 * The shared project documents are sent as a cached system prompt. Tool-using agents
-  (implementers, librarian) use the 1-hour cache (`api.agent_cache_ttl`).
-* Implementation is the expensive phase. To spend less: lower `select_per_cycle`,
-  `implement_max_turns` or `implement_fix_rounds`, or switch off `numerics_review` or
-  `performance_review`.
+  (implementers, toolsmith, librarian) use the 1-hour cache (`api.agent_cache_ttl`).
+* Implementation is the expensive phase. The optimisation pass runs only when the
+  performance engineer's estimate reaches `cycle.optimise_min_core_hours`. To spend less:
+  lower `select_per_cycle`, `implement_max_turns` or `implement_fix_rounds`, or switch off
+  `numerics_review` or `performance_review`.
 
 ### 11.2 What the trial run measured (2026-11-15)
 
@@ -1071,17 +1166,21 @@ Per swarm, with 24 proposers, 5 debate rounds and 12 implementations:
 
 * **3 USD per proposal** = the proposal (0.92) plus its share of critiques and revisions
   through the debate, at the settling rate seen in the trial. Measured.
-* **25 USD per implementation**, including its reviews and repairs. **This is an estimate,
-  not a measurement.** The trial measured 8 USD of useful spending with 45 turns and no
-  repair rounds used; the full configuration allows 70 turns and 4 repair rounds, and the
-  1-hour cache costs 1.6 times more per write: about 18 USD. The numerical analyst and
-  the performance engineer were added after the trial and add about 7 USD: a second
-  review call in every round (the trial's review calls cost about 1.2 USD each), one
-  performance consultation, and, in the cases where it asks for changes (assumed: half),
-  an optimisation pass with a fresh review. A plausible range is 16 to 35 USD.
+* **25 USD per implementation**, including its reviews and repairs. Trial 2 (five
+  implementations at full settings) measured 24 USD on average once the 21 USD lost to the
+  numerical analyst's cut-off replies is removed (11.57 to 41.52 USD as run). Of its
+  144.70 USD: first versions 42 %; the performance consult, the optimisation passes and the
+  reviews and repairs after them 19 %; the cut-off replies 14 %; the numerical analyst 11 %;
+  the code reviewer 7 %; repairs 6 %. Most of it is the model's reasoning: output tokens
+  cost five times input, and the final code and notes are only 9 to 18 % of what the
+  implementers wrote. Three changes made since should bring it to perhaps 15 to 20 USD --
+  the reviews at half price (about 5 USD), the optimisation pass only above 4 core-hours
+  (it cost 6 to 18 USD where it ran), higher reply limits -- plus whatever the code library
+  saves. **Trial 3 measures this (section 6.0); until then keep 25 USD.**
 * **Overheads**: moderators (about 2 USD), post-mortems (one per finished evaluation, not
-  measured; assume 1 USD each), seminars and digest (a few USD), and a literature refresh
-  every sixth cycle (about 60 USD, so 10 USD per cycle on average).
+  measured; assume 1 USD each), seminars and digest (a few USD), a literature refresh
+  every sixth cycle (about 60 USD, so 10 USD per cycle on average), and the toolsmith
+  (an estimated 20 to 35 USD in a cycle that makes a release; section 7.1).
 
 | | proposals | implementations | expected cost (USD) |
 |---|---|---|---|
@@ -1160,15 +1259,21 @@ What to do with these numbers:
 | `Refusing to submit` / result `status: no_sandbox` | set `RVSWARM_SANDBOX_CMD` (section 10) or `RVSWARM_ALLOW_UNSANDBOXED=1`; then re-queue with `bin/py.sh -m harness.promote enqueue --alg <id>` |
 | `sbatch` rejects flags | adjust `RVSWARM_SBATCH_*` in `config/cluster.env` (`RVSWARM_SBATCH_EXTRA` takes any extra flags) |
 | want to start over | `bin/swarm.sh archive NAME --reset` keeps everything in `trials/NAME/`, then empties the swarm and runs `init` (section 6.0) |
+| `code library release vNNN differs from its MANIFEST.json` | a file of a release was edited. Releases must never change (algorithms pinned to them would silently differ): put the file back (the manifest's hashes say which). Library changes go through the toolsmith |
+| log says `toolsmith: no release: the changes did not pass review` | nothing to do: the reviews are in `workspace/codelib/attempts/cNNN/REVIEW.md`, and the next cycle's toolsmith tries again with the same implementations and any new ones |
+| the toolsmith costs more than it saves | set `codelib.enabled: false`; algorithms already pinned keep their copies, new ones are implemented without the library |
 
 ## 13. What has and has not been tested
 
-Tested with the live API (trial run of 2026-11-15, section 11.2): one reduced cycle
+Tested with the live API: the first trial (2026-11-15, section 11.2), one reduced cycle
 through every phase that occurs in cycle 1 -- literature with web search, proposals,
 classification, two debate rounds, moderation, four implementations with code review,
-digest. Not yet exercised live: post-mortems, seminars, cross-pollination, repair
-rounds after a failed review, the 1-hour cache setting, the numerical analyst and the
-performance engineer (all added after the trial).
+digest; and the second trial (2026-11-21/22, section 6.0), ten proposers and five
+implementations at full settings, with repair rounds, the 1-hour cache, the numerical
+analyst, the performance engineer and its optimisation passes. Not yet exercised live:
+post-mortems, seminars, cross-pollination, resuming an implementation from its saved
+progress, and the changes of 2026-11-22 (reviews through the Batches API, the optimisation
+threshold, the code library and its toolsmith).
 
 Tested here:
 
@@ -1201,6 +1306,17 @@ Tested here:
   (every copied file compared with its original), followed by a mock cycle with
   `config/trial2.yaml`; then on the real files. The new `costs` report on the first
   trial's ledger reproduces the numbers of section 11.2.
+* Resuming an implementation from its last completed step after a stop at each step, with
+  a fake model, and a mock cycle killed during an implementation and run again.
+* The changes of 2026-11-22, with a fake model and mock replies only: the library's checks,
+  releases, copying into algorithms and catalog (37 checks); the implementation and
+  toolsmith phases (59 checks: resuming after a stop at every step, the threshold and the
+  resource request, reviews as one batch per round with the right roles and prices in the
+  ledger, pinning to a release across a newer release, the toolsmith's release, repair,
+  rejection and resume paths, and the real `c001_P03` resuming with only its consult); two
+  full mock cycles in a scratch copy, in which cycle 2's implementations imported release
+  v001 and their copies passed the harness audit and ran on the synthetic Sun; and moving
+  such an algorithm to another swarm.
 
 Not tested here, because this container has no API key, no `sbatch` and only 16
 spectra from one hour:

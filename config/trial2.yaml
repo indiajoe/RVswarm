@@ -30,7 +30,10 @@ budget:
   # the three numbers and run the same command again: it continues where it stopped (an
   # implementation from its last completed step).
   # 2026-11-22: stopped at 180.33 USD with four of five implementations queued; c001_P03 had
-  # passed review and continues with the performance consult.
+  # passed review and continues with the performance consult (now through the Batches API:
+  # about 1 USD). Then the cycle ends with the new toolsmith phase, which builds the first
+  # release of the code library from the five implementations: an estimated 20 to 35 USD
+  # (RUNBOOK section 7.1). So raise the three numbers to about 230 before resuming.
   usd_per_cycle: 180
   usd_per_month: 180
   usd_total: 180

@@ -1,8 +1,10 @@
 """All Claude API traffic goes through this module.
 
 * `LLM.call`       one request -> text (streamed, so long outputs never time out)
-* `LLM.call_many`  many independent requests; Message Batches API when enabled
-* `LLM.agent`      a tool-using loop (implementers, literature review)
+* `LLM.call_many`  many independent requests of one role; Message Batches API when enabled
+* `LLM.call_set`   a few independent requests of different roles (the reviews of one implementation);
+                   Message Batches API when enabled, even for a single request
+* `LLM.agent`      a tool-using loop (implementers, the toolsmith, literature review)
 
 Every response is priced into state/ledger.jsonl and checked against the budget.
 Set RVSWARM_MOCK_LLM=1 to exercise the orchestration offline with canned replies.
@@ -205,46 +207,73 @@ class LLM:
             return {}
         if self.mock:
             return {k: self.mock.respond(role, u, schema, k) for k, u in items.items()}
+        reqs = {k: {"role": role, "system": system, "user": u, "schema": schema, "tag": f"{phase_tag}:{k}"}
+                for k, u in items.items()}
         if self.cfg["api"]["use_batches"] and len(items) > 1:
-            return self._batch(role, system, items, schema, phase_tag)
-        out = {}
+            return self._batch(reqs, phase_tag)[0]
+        return self._live_many(reqs)[0]
 
-        def one(kv):
-            k, u = kv
-            try:
-                return k, self.call(role, system, u, schema, tag=f"{phase_tag}:{k}")
-            except (Refused, ValueError) as e:
-                print(f"  {phase_tag}:{k} skipped: {e}", flush=True)
-                return k, None
-
-        with ThreadPoolExecutor(self.cfg["api"]["max_concurrency"]) as ex:
-            for k, v in ex.map(one, items.items()):
-                if v is not None:
-                    out[k] = v
+    def call_set(self, reqs: dict[str, dict], batch_tag: str, batch: bool = True) -> dict:
+        """Independent single calls that may differ in role: {key: {role, system, user, schema, tag}}
+        (`tag` names the call in the ledger, as for `call`). Through the Message Batches API at half
+        price when `batch` and `api.use_batches` are both on -- even a single request; otherwise live
+        and side by side. -> {key: text-or-object}. A request that fails for good (declined, or no
+        JSON where a schema was given) raises, as `call` does."""
+        if self.mock:
+            return {k: self.mock.respond(r["role"], r["user"], r.get("schema"), r["tag"]) for k, r in reqs.items()}
+        if batch and self.cfg["api"]["use_batches"]:
+            out, errors = self._batch(reqs, batch_tag)
+        else:
+            out, errors = self._live_many(reqs)
+        for k in reqs:
+            if k not in out:
+                raise errors.get(k) or RuntimeError(f"{reqs[k]['tag']}: no reply")
         return out
 
-    def _batch(self, role, system, items, schema, phase_tag) -> dict:
-        """Submit once, remember the batch id on disk, poll until done (resumable)."""
+    def _live_many(self, reqs: dict[str, dict]) -> tuple[dict, dict]:
+        """Live, side by side. -> ({key: reply}, {key: error}) for requests declined or without JSON."""
+        out, errors = {}, {}
+
+        def one(kv):
+            k, r = kv
+            try:
+                return k, self.call(r["role"], r["system"], r["user"], r.get("schema"), tag=r["tag"]), None
+            except (Refused, ValueError) as e:
+                print(f"  {r['tag']} skipped: {e}", flush=True)
+                return k, None, e
+
+        with ThreadPoolExecutor(self.cfg["api"]["max_concurrency"]) as ex:
+            for k, v, e in ex.map(one, reqs.items()):
+                if e is None:
+                    out[k] = v
+                else:
+                    errors[k] = e
+        return out, errors
+
+    def _batch(self, reqs: dict[str, dict], phase_tag: str) -> tuple[dict, dict]:
+        """reqs: {key: {role, system, user, schema, tag}}. Submit once, remember the batch id on disk
+        under `phase_tag`, poll until done (resumable). -> ({key: reply}, {key: error}): requests the
+        batch did not answer usably are redone live; errors are those of the live retry."""
         self.ledger.check(self.cycle)
         bdir = self.state / "batches"
         bdir.mkdir(parents=True, exist_ok=True)
         rec_file = bdir / (re.sub(r"[^A-Za-z0-9_.-]", "_", phase_tag) + ".json")
-        keys = list(items)
-        ids = {f"r{i:04d}": k for i, k in enumerate(keys)}
+        ids = {f"r{i:04d}": k for i, k in enumerate(reqs)}
         if rec_file.exists():
             rec = json.loads(rec_file.read_text())
         else:
-            reqs = [{"custom_id": cid, "params": self._params(role, system, items[k], schema)}
-                    for cid, k in ids.items()]
+            breqs = [{"custom_id": cid, "params": self._params(reqs[k]["role"], reqs[k]["system"], reqs[k]["user"],
+                                                                reqs[k].get("schema"))}
+                     for cid, k in ids.items()]
             try:
-                b = self.client.messages.batches.create(requests=reqs)
+                b = self.client.messages.batches.create(requests=breqs)
             except anthropic.APIStatusError as e:
                 if _out_of_credit(e):
                     raise AccountExhausted(f"the API refused batch {phase_tag}: {e}") from e
                 raise
             rec = {"batch_id": b.id, "ids": ids, "created": time.time()}
             rec_file.write_text(json.dumps(rec))
-            print(f"  batch {b.id} submitted for {phase_tag} ({len(reqs)} requests)", flush=True)
+            print(f"  batch {b.id} submitted for {phase_tag} ({len(breqs)} requests)", flush=True)
         ids = rec["ids"]
         deadline = rec["created"] + self.cfg["api"]["batch_max_wait_hours"] * 3600
         while True:
@@ -257,37 +286,40 @@ class LLM:
         # A run stopped during the live retries below (at the spending cap, say) reads these results
         # again when it resumes; they are written to the ledger only the first time.
         already = rec.get("ledgered", False)
-        out, redo, cut = {}, [], set()
+        out, errors, redo, cut = {}, {}, [], set()
         for res in list(self.client.messages.batches.results(rec["batch_id"])):
             k = ids.get(res.custom_id)
-            if k is None or k not in items:
+            if k is None or k not in reqs:
                 continue
+            r = reqs[k]
             if res.result.type != "succeeded":
                 redo.append(k)
                 continue
             msg = res.result.message
             if not already:
-                self.ledger.add(msg.model, msg.usage, role, f"{phase_tag}:{k}", self.cycle, batch=True)
+                self.ledger.add(msg.model, msg.usage, r["role"], r["tag"], self.cycle, batch=True)
             if msg.stop_reason in ("refusal", "max_tokens"):
                 redo.append(k)
                 if msg.stop_reason == "max_tokens":
                     cut.add(k)
                 continue
             try:
-                out[k] = self._finish(_text(msg), schema, k)
+                out[k] = self._finish(_text(msg), r.get("schema"), k)
             except ValueError:
                 redo.append(k)
         if not already:
             rec["ledgered"] = True
             rec_file.write_text(json.dumps(rec))
         for k in redo:                                   # live retry (with fallbacks, larger limit)
+            r = reqs[k]
             try:
-                out[k] = self.call(role, system, items[k], schema, tag=f"{phase_tag}:{k}#live",
+                out[k] = self.call(r["role"], r["system"], r["user"], r.get("schema"), tag=r["tag"] + "#live",
                                    max_tokens=MAX_OUTPUT if k in cut else None)
             except (Refused, ValueError) as e:
-                print(f"  {phase_tag}:{k} skipped: {e}", flush=True)
+                print(f"  {r['tag']} skipped: {e}", flush=True)
+                errors[k] = e
         rec_file.rename(rec_file.with_suffix(".done.json"))
-        return out
+        return out, errors
 
     # ------------------------------------------------------------------ tool-using agent
     def agent(self, role: str, system: str, user: str, toolset, max_turns: int, tag: str = "",

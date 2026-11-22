@@ -64,6 +64,60 @@ def run(ctx):
 '''
 
 
+ALGO_LIB = '''"""Mock implementation using the code library: linear decorrelation against three indicators."""
+import numpy as np
+from lib_mock import standardise
+
+
+def run(ctx):
+    ds = ctx.target
+    X = standardise(np.column_stack([ds.scalar("FWHMMOD"), ds.scalar("BISMOD"), ds.activity("CaIIHK")[0]]))
+    A = np.column_stack([X, np.ones(ds.n_obs)])
+    coef, *_ = np.linalg.lstsq(A, ds.rv_pipeline, rcond=None)
+    return {"rv_clean": ds.rv_pipeline - X @ coef[:3]}
+'''
+
+LIB_MOCK = '''"""Mock library module: column standardisation. Harvested from the mock implementations."""
+import numpy as np
+
+from lib_mock_base import centre
+
+
+def standardise(X):
+    """Columns of X [n, k] centred on their means and divided by their standard deviations (float64)."""
+    X = centre(np.asarray(X, dtype=np.float64))
+    return X / (X.std(0) + 1e-12)
+'''
+
+LIB_MOCK_BASE = '''"""Mock library module imported by lib_mock (to exercise the copying of what a module imports)."""
+import numpy as np
+
+
+def centre(X):
+    """Columns of X [n, k] minus their means."""
+    return X - np.nanmean(X, axis=0)
+'''
+
+TEST_LIB_MOCK = '''import numpy as np
+
+from lib_mock import standardise
+
+
+def test_standardise_unit_variance():
+    X = standardise(np.arange(12.0).reshape(6, 2))
+    assert np.allclose(X.mean(0), 0) and np.allclose(X.std(0), 1)
+'''
+
+TEST_LIB_MOCK_BASE = '''import numpy as np
+
+from lib_mock_base import centre
+
+
+def test_centre():
+    assert np.allclose(centre(np.ones((3, 2))), 0)
+'''
+
+
 def _reduction_choice(user: str, tag: str) -> str:
     m = re.search(r"<reductions>(.*?)</reductions>", user, re.S)
     ids = re.findall(r"^\| `([A-Za-z0-9_]+)` \|", m.group(1), re.M) if m else []
@@ -94,12 +148,14 @@ def respond(role: str, user: str, schema, tag: str):
                 "summary": "mock review: fine"}
     if role == "numerics":
         return {"verdict": "pass", "numerical_issues": [], "summary": "mock numerics review: fine"}
-    if role == "performance":
-        opt = _h(tag, 2) == 0
-        return {"verdict": "optimise" if opt else "ok",
-                "changes": ["mock: read each spectrum once"] if opt else [],
+    if role == "performance":                      # optimise and worth it / optimise but cheap / ok
+        k = _h(tag, 3)
+        return {"verdict": "optimise" if k < 2 else "ok",
+                "changes": ["mock: read each spectrum once"] if k < 2 else [],
                 "recommended_resources": {"cpus": 1, "mem_gb": 4, "hours": 0.5, "parallel_runs": False},
-                "estimated_core_hours_screen": 0.1, "summary": "mock performance advice"}
+                "estimated_core_hours_screen": 6.0 if k == 0 else 0.1, "summary": "mock performance advice"}
+    if role == "codelib_review":
+        return {"verdict": "pass", "issues": [], "summary": "mock library review: fine"}
     if role in ("propose", "reproduce", "revise"):
         extra = f"\n\n## Response to reviewers\nmock revision {_h(user, 10**6)}\n" if role == "revise" else ""
         if role == "revise":                       # keep the declaration of the proposal being revised
@@ -120,6 +176,18 @@ def agent(role: str, user: str, toolset, tag: str) -> str:
             toolset.execute("write_file", {"path": f"literature/{name}.md", "content": f"# {name}\nmock card\n"})
         toolset.execute("write_file", {"path": "literature/INDEX.md", "content": "# Index\n- scalpels\n- fiesta\n- lbl\n"})
         return "mock library written"
+    if role == "toolsmith":
+        if "were found:" not in user:              # the first pass, not a repair round
+            for path, content in (("lib_mock.py", LIB_MOCK), ("lib_mock_base.py", LIB_MOCK_BASE),
+                                  ("tests/test_lib_mock.py", TEST_LIB_MOCK),
+                                  ("tests/test_lib_mock_base.py", TEST_LIB_MOCK_BASE)):
+                toolset.execute("write_file", {"path": f"codelib/dev/{path}", "content": content})
+            toolset.execute("append_file", {"path": "codelib/dev/CHANGES.md", "content": "- lib_mock: standardise\n"})
+            toolset.execute("write_file", {"path": "algorithms/x/hack.py", "content": "must be refused"})
+        else:
+            toolset.execute("append_file", {"path": "codelib/dev/CHANGES.md", "content": "- repaired\n"})
+        toolset.execute("run_library_tests", {})
+        return "mock toolsmith done"
     m = re.search(r"algorithms/([A-Za-z0-9_]+)/", user)
     alg = m.group(1)
     if "asked for changes" not in user and "performance engineer recommends" not in user:
@@ -130,6 +198,10 @@ def agent(role: str, user: str, toolset, tag: str) -> str:
         elif "has a NEW preliminary reduction step" in user:
             code = ALGO_RED
             toolset.execute("write_file", {"path": f"algorithms/{alg}/reduction/reduce.py", "content": RED})
+        elif "codelib/CATALOG.md" in user:         # a library release exists: use it
+            code = ALGO_LIB
+            # must be refused: lib_*.py names are reserved for the copies the orchestrator makes
+            toolset.execute("write_file", {"path": f"algorithms/{alg}/lib_mock.py", "content": "# own copy\n"})
         else:
             code = ALGO
         toolset.execute("write_file", {"path": f"algorithms/{alg}/algorithm.py", "content": code})

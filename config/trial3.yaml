@@ -1,0 +1,52 @@
+# =============================================================================
+# THIRD TRIAL RUN -- cycle 2 of the second trial's swarm, at the same reduced scale, to measure
+# the changes of 2026-11-22: the reviews through the Batches API, the optimisation threshold
+# (cycle.optimise_min_core_hours) and the code library, whose first release the toolsmith builds
+# at the end of cycle 1, when trial 2 finishes. Overlays config/swarm.yaml:
+#
+#     export RVSWARM_SWARM_OVERLAY=config/trial3.yaml
+#
+# Run it only after trial 2 has finished (`bin/swarm.sh status` says cycle 2), WITHOUT archiving
+# or resetting: it continues the same swarm, so its implementers can use release v001. Keys here
+# replace those of swarm.yaml (lists are replaced whole). See RUNBOOK section 6.0.
+#
+# Same shape as the second trial (10 proposers, 2 debate rounds, 5 implementations one after
+# another), so the two compare. Cycle 2 has no evaluation results to read unless the cluster
+# has screened cycle 1's algorithms in the meantime, so there are no post-mortems or seminars.
+# =============================================================================
+budget:
+  # Expected for this cycle: the debate about 35 USD (trial 2: 35.64), five implementations
+  # perhaps 15 to 20 USD each after the changes (trial 2: 24 on average without its cut-off
+  # replies), and the toolsmith at the end of the cycle 20 to 35 USD: about 130 to 170 USD.
+  # usd_per_cycle counts this cycle only. usd_per_month and usd_total count the whole ledger,
+  # which already holds trial 2 (about 215 USD once it has finished): keep them at that plus
+  # the cycle cap, and below what the account holds, with auto-reload off.
+  usd_per_cycle: 200
+  usd_per_month: 420
+  usd_total: 420
+
+api:
+  use_batches: true
+  max_concurrency: 1         # as in trial 2: one implementation at a time
+
+cycle:
+  debate_rounds: 2
+  select_per_cycle: 5
+  wildcard_slots: 1
+  seminar_topics: 1
+  max_postmortems_per_cycle: 4
+
+# the same 10 proposers as in trial 2
+proposer_slots:
+  - {id: P01, persona: solar_physicist,        knowledge: full, view: spectra}
+  - {id: P03, persona: stellar_atmospheres,    knowledge: A,    view: spectra}
+  - {id: P05, persona: instrumentalist,        knowledge: B,    view: telemetry_and_spectra}
+  - {id: P06, persona: exoplanet_rv,           knowledge: full, view: time_series}
+  - {id: P07, persona: exoplanet_rv,           knowledge: none, view: ccf_and_indices}
+  - {id: P08, persona: highres_spectroscopist, knowledge: A,    view: spectra}
+  - {id: P09, persona: highres_spectroscopist, knowledge: B,    view: ccf_and_indices}
+  - {id: P10, persona: ml_researcher,          knowledge: B,    view: spectra}
+  - {id: P11, persona: signal_outsider,        knowledge: none, view: any}
+  - {id: P12, persona: bayesian_statistician,  knowledge: A,    view: time_series}
+
+bootstrap_reproductions: []

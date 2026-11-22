@@ -339,8 +339,24 @@ def moderate_prompt(k: int, n_select: int, specs: str, registry_md: str, critiqu
             f"<proposals>\n{specs}\n</proposals>\n\n<reviewer_rule_checks>\n{critiques}\n</reviewer_rule_checks>")
 
 
+def library_note(version: str | None) -> str:
+    """For implementers: the swarm's code library (swarm/codelib.py), if it has a release."""
+    if not version:
+        return ""
+    return (f"\nThis swarm has a code library of reviewed and tested building blocks, release `{version}`: "
+            "`codelib/CATALOG.md` lists its modules and functions, `codelib/README.md` gives its rules, and the "
+            f"code is in `codelib/releases/{version}/`. Where a library function does what the specification "
+            "asks, import it by module name (`from lib_stats import some_function`) instead of writing your own: "
+            "it was reviewed once for everyone, and the reviewers then read only your own code. Check its "
+            "documentation (units, shapes, conventions, edge cases) against the specification; where the two "
+            "differ, write your own code and say why in the notes. The orchestrator copies the library modules "
+            "your code imports into your directory (and into `reduction/` for imports there) before every test "
+            "run, so file names `lib_*.py` are reserved for those copies. The library holds building blocks, "
+            "not methods: the method is yours to implement from the specification.\n")
+
+
 def implement_prompt(alg_id: str, parents: list[str], reduction: tuple = ("none", None),
-                     resumed: bool = False) -> str:
+                     resumed: bool = False, library: str | None = None) -> str:
     extra = ""
     if resumed:
         extra += (f"An earlier session on this task was stopped before it finished (the run was halted). The "
@@ -348,8 +364,9 @@ def implement_prompt(alg_id: str, parents: list[str], reduction: tuple = ("none"
                   "`IMPLEMENTATION_NOTES.md` if present, before writing anything, and continue from them. Rewrite "
                   "only what is missing, incomplete or wrong.\n")
     if parents:
-        extra = ("The specification builds on earlier algorithms whose code you may read for reuse: "
-                 + ", ".join(f"`algorithms/{p}/`" for p in parents) + ".\n")
+        extra += ("The specification builds on earlier algorithms whose code you may read for reuse: "
+                  + ", ".join(f"`algorithms/{p}/`" for p in parents) + ".\n")
+    extra += library_note(library)
     mode, src = reduction
     if mode == "reuse":
         red = (f"- The specification REUSES the preliminary reduction step of `{src}` (its front matter says "
@@ -429,10 +446,17 @@ REVIEW_SCHEMA = {
 }
 
 
-def review_prompt(alg_id: str, spec: str, files: str, toy_report: str) -> str:
+LIBRARY_REVIEW_NOTE = ("Modules from the swarm's code library (`lib_*.py`) appear below only as their documented "
+                       "interfaces: they were reviewed and tested when the library was released and are not under "
+                       "review here. Check that the code uses them as documented (arguments, units, shapes, "
+                       "conventions, behaviour with few observations).\n\n")
+
+
+def review_prompt(alg_id: str, spec: str, files: str, toy_report: str, library: bool = False) -> str:
     return (f"You are the code reviewer for algorithm `{alg_id}`. You did not write it. Decide whether the "
             "code is a faithful, correct implementation of the specification that is ready for evaluation on "
             "the real data.\n\n"
+            + (LIBRARY_REVIEW_NOTE if library else "") +
             "Check, in this order:\n"
             "1. Integrity: nothing that reaches outside the data API, uses external information, hard-codes "
             "epochs, behaves differently depending on guesses about injection, tries to pass anything from one "
@@ -468,12 +492,13 @@ NUMERICS_SCHEMA = {
 }
 
 
-def numerics_prompt(alg_id: str, spec: str, files: str, toy_report: str) -> str:
+def numerics_prompt(alg_id: str, spec: str, files: str, toy_report: str, library: bool = False) -> str:
     return (f"You are the numerical analyst of the collaboration, acting as a skeptic. Algorithm `{alg_id}` is "
             "about to use cluster time. You did not write it. Find the places where the NUMERICAL "
             "IMPLEMENTATION, not the idea, would produce a wrong or unstable answer. The goal is radial "
             "velocities good to 0.1 m/s, which is 3e-10 of the speed of light: errors that are harmless "
             "elsewhere matter here.\n\n"
+            + (LIBRARY_REVIEW_NOTE if library else "") +
             "Go through the code for:\n"
             "1. Indexing and memory layout. Every index in the project documents is 0-based. Look for "
             "off-by-one errors in order, pixel and velocity indices; for 0-based numbers used unchanged in "
@@ -524,7 +549,7 @@ PERFORMANCE_SCHEMA = {
 }
 
 
-def performance_prompt(alg_id: str, spec: str, files: str, toy_report: str) -> str:
+def performance_prompt(alg_id: str, spec: str, files: str, toy_report: str, library: bool = False) -> str:
     return (f"You are the performance engineer of the collaboration, consulted before algorithm `{alg_id}` "
             "is run on the cluster. The code has passed review for correctness. The cluster is short of "
             "CPU time: a screen evaluation runs this code twice (without and with hidden planets) and a full "
@@ -554,10 +579,19 @@ def performance_prompt(alg_id: str, spec: str, files: str, toy_report: str) -> s
             "enough; conversely, say so if one hot loop deserves it.\n\n"
             "Rules. A change must leave the numerical results unchanged apart from rounding and must not "
             "alter the method. Never trade precision for speed (no float32 for wavelengths, velocities or "
-            "sums that feed the RV). Recommend only changes that should save at least about a fifth of the "
-            "run's CPU time, or that correct the resource request; say for each what to change, where "
-            "(file and function), and roughly what it saves. Verdict `ok` when no such change exists -- "
-            "most simple methods need none -- and `optimise` otherwise.\n\n"
+            "sums that feed the RV). Recommend only code changes that should save at least about a fifth of "
+            "the run's CPU time; say for each what to change, where (file and function), and roughly what it "
+            "saves. "
+            + ("Modules of the swarm's code library (`lib_*.py`, shown as interfaces only) cannot be changed "
+               "here: if one is the bottleneck, say so in the summary. " if library else "") +
+            "Your recommended resource request is applied to `algorithm.yaml` by the orchestrator; "
+            "code changes are made in a separate optimisation pass, which is run only when the CPU time at "
+            "stake justifies its cost. So give in `estimated_core_hours_screen` your best estimate of what "
+            "one screen evaluation of this code costs on the present development set (its size is in the "
+            "data description): both runs, cores reserved times wall time, with your recommended resources, "
+            "in core-hours, for the code as it is now. Verdict `ok` when no worthwhile code change exists -- most "
+            "simple methods need none -- and `optimise` otherwise; list the code changes in `changes`, not "
+            "the resource request.\n\n"
             f"<specification>\n{spec}\n</specification>\n\n<code_and_notes>\n{files}\n</code_and_notes>\n\n"
             f"<test_run_report>\n{toy_report}\n</test_run_report>")
 
@@ -567,7 +601,8 @@ def optimise_prompt(alg_id: str, perf: dict) -> str:
     changes = "\n".join(f"- {c}" for c in perf.get("changes", []))
     return (f"You are an implementer. The code in `algorithms/{alg_id}/` passed review. Before it uses "
             "cluster CPU time, the performance engineer recommends these changes:\n\n"
-            f"{changes}\n\nRecommended resource request for `algorithm.yaml`: {r}\n"
+            f"{changes}\n\nThe orchestrator has already set the resource request in `algorithm.yaml` to the "
+            f"engineer's recommendation ({r}); change it only if your changes alter what the code can use.\n"
             f"Performance engineer's summary: {perf.get('summary', '')}\n\n"
             "First call `run_tests` and keep the reported numbers. Then make the changes. They must not "
             "change the method or its results: after each substantial change call `run_tests` again and "
@@ -589,6 +624,122 @@ def fix_prompt(alg_id: str, review: dict, resumed: bool = False) -> str:
             "Read the current files, fix each issue (or explain in `IMPLEMENTATION_NOTES.md` why the reviewer "
             "is mistaken), keep fidelity to the specification, and confirm with `run_tests` that the algorithm "
             "still completes. Reply with a three-line summary.")
+
+
+def toolsmith_prompt(new: list[str], inventory: str, base: str | None, resumed: bool = False) -> str:
+    start = (f"`codelib/dev/` holds a copy of the current release `{base}` (modules and tests) and an empty "
+             "`CHANGES.md`; `codelib/CATALOG.md` lists what the release offers." if base else
+             "The library has no release yet: `codelib/dev/` holds only an empty `CHANGES.md` and `tests/`. "
+             "You are building the first release.")
+    again = ("An earlier session on this task was stopped before it finished; its files are still in "
+             "`codelib/dev/`. Read them and `CHANGES.md` first, and continue from them.\n\n") if resumed else ""
+    return ("You are the toolsmith of this swarm's code library. The library holds reviewed, tested building "
+            "blocks that implementers import instead of writing the same code again: it saves their time and "
+            "the reviewers', and a bug fixed once is fixed for every later algorithm. Read `codelib/README.md` "
+            "first: its rules are binding.\n\n"
+            f"Your writable directory is `codelib/dev/`. {start} You can read `docs/`, `literature/`, the "
+            "releases in `codelib/releases/`, and the algorithms of this swarm whose implementations passed "
+            "review. These have passed review since the last release (each one's own code, function by function, "
+            "with line numbers; read what you need by line range):\n\n"
+            f"<new_implementations>\n{inventory}\n</new_implementations>\n\n" + again +
+            "Your task:\n"
+            "1. Find code that two or more of these implementations (or one of them and the current library) "
+            "write separately, and code general enough that later implementations are certain to need it: "
+            "observing geometry and time handling, robust statistics, regression with cross-validation and "
+            "regularisation, time and seasonal bases, CCF and line-profile measurements, template building, "
+            "checks that a pure Doppler shift passes through a correction with unit gain, and the like.\n"
+            "2. Write each piece once, as a general, documented function in a flat module "
+            "`codelib/dev/lib_<topic>.py`, following the best of the versions you found. Where the versions "
+            "differ in substance (a convention, a weighting, a treatment of NaN), choose deliberately, offer the "
+            "alternative as a keyword argument if both are reasonable, and document the choice.\n"
+            "3. Test each module in `codelib/dev/tests/test_lib_<topic>.py`: `test_*` functions with plain "
+            "`assert` (no pytest), against known answers -- analytic cases, invariances, limiting cases, "
+            "behaviour with NaN and with very few observations. Tests must run in seconds and use no files.\n"
+            "4. Write in `codelib/dev/CHANGES.md` what this release adds or changes, module by module, and "
+            "for each function the implementations it was harvested from (`c001_P05: p05_features.py, "
+            "geom()`).\n\n"
+            "What matters:\n"
+            "- Building blocks, never a whole method: no complete correction model from one specification. "
+            "The algorithms must stay diverse; the library only spares them the common plumbing.\n"
+            "- Correctness to 0.1 m/s: float64 for anything that feeds a velocity, well-conditioned "
+            "solves, explicit index bases (0-based), units in every docstring.\n"
+            "- Fewer, well-made modules rather than many thin ones. A function only one algorithm needs and "
+            "no other is likely to need does not belong here.\n"
+            "- Released functions keep their behaviour and parameters (see the README); the checks enforce the "
+            "parameters, the reviewers the behaviour.\n\n"
+            "Use `run_library_tests` (audit, documentation and stability checks, then the tests) until "
+            "everything passes. A code reviewer and a numerical analyst will review your changes before they "
+            "are released. When you are done, reply with a three-line summary.")
+
+
+def toolsmith_fix_prompt(verdict: dict, resumed: bool = False) -> str:
+    issues = "\n".join(f"- {i}" for i in verdict.get("issues", []))
+    again = ("An earlier session on these fixes was stopped before it finished, so some of them may already "
+             "be in the files: check the current code before changing it.\n\n") if resumed else ""
+    return ("You are the toolsmith of this swarm's code library (rules in `codelib/README.md`). The next release "
+            "in `codelib/dev/` was checked and reviewed, and these issues were found:\n\n"
+            f"{issues}\n\nSummary: {verdict.get('summary', '')}\n\n" + again +
+            "Fix each issue in `codelib/dev/` (or, if a reviewer is mistaken, explain why in `CHANGES.md`). "
+            "Removing a new function that cannot be made right is a valid fix. Confirm with "
+            "`run_library_tests` that everything passes, then reply with a three-line summary.")
+
+
+CODELIB_REVIEW_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "verdict": {"type": "string", "enum": ["pass", "fix", "reject"]},
+        "issues": {"type": "array", "items": {"type": "string"}},
+        "summary": {"type": "string"},
+    },
+    "required": ["verdict", "issues", "summary"],
+    "additionalProperties": False,
+}
+
+
+def codelib_review_prompt(material: str, checks: str) -> str:
+    return ("You are the code reviewer of this swarm's code library: shared building blocks that implementers "
+            "import into algorithms, so a fault here spreads to every algorithm that uses it. You did not write "
+            "these changes. Rules for the library are in `codelib/README.md`; the rules for algorithm code "
+            "(interface section 5) apply to it.\n\n"
+            "Check, in this order:\n"
+            "1. Integrity: nothing that reaches outside the data API or uses information not contained in the "
+            "NEID L2 files (no external data tables, no hard-coded dates or epochs); nothing that keeps state "
+            "between calls or behaves differently depending on guesses about injected signals; randomness only "
+            "from a seed argument.\n"
+            "2. Correctness: each function does what its docstring says, for the documented shapes, units and "
+            "conventions (0-based indices, BJD_TDB days, m/s), including NaN and very few observations.\n"
+            "3. Building blocks only: nothing that is a whole method from one specification.\n"
+            "4. Stability: a function of an earlier release keeps its behaviour, unless `CHANGES.md` declares a "
+            "bug fix (then judge whether it is one).\n"
+            "5. Documentation and tests: every public function says what it computes, with shapes, units, "
+            "failure behaviour and sources; the tests check results against known answers, not only that the "
+            "code runs.\n\n"
+            "Verdict `pass` when remaining issues would not make an algorithm that uses the library wrong; "
+            "`fix` with concrete issues (file, function, what to change); `reject` only if the changes cannot be "
+            "repaired. Removing a doubtful new function is an acceptable fix to ask for.\n\n"
+            f"<automatic_checks>\n{checks}\n</automatic_checks>\n\n<changes>\n{material}\n</changes>")
+
+
+def codelib_numerics_prompt(material: str, checks: str) -> str:
+    return ("You are the numerical analyst of the collaboration, acting as a skeptic, reviewing changes to this "
+            "swarm's code library: shared building blocks imported into many algorithms whose goal is radial "
+            "velocities good to 0.1 m/s (3e-10 of the speed of light). You did not write them. Find where the "
+            "numerical implementation would give a wrong or unstable answer in some algorithm that uses it:\n"
+            "1. Indexing: off-by-one errors, 0-based conventions, array layout and dtypes.\n"
+            "2. Precision: float32 where float64 is needed, cancellation, interpolation error, inconsistent "
+            "Doppler formulae or constants.\n"
+            "3. Conditioning: normal equations where QR or SVD is needed, unscaled bases, rank deficiency with "
+            "few observations, inverses where a solve is meant, missing jitter before a Cholesky factorisation, "
+            "regularisation that depends on the units of the inputs.\n"
+            "4. Iterations and randomness: convergence tests that can pass without convergence, silent "
+            "iteration limits, unseeded random numbers.\n"
+            "5. Bad values: NaN and infinity in sums, sorts and fits; zero or negative weights; division by "
+            "near-zero quantities.\n"
+            "6. Tests: whether they would catch these faults.\n\n"
+            "For each issue give the file and function, what goes wrong and how large the effect could be, and "
+            "the fix. Report only issues that could change a result or make a run fail. Verdict `pass` when "
+            "nothing you found would, otherwise `fix`.\n\n"
+            f"<automatic_checks>\n{checks}\n</automatic_checks>\n\n<changes>\n{material}\n</changes>")
 
 
 def postmortem_prompt(slot: dict | None, pid: str, spec: str, notes: str, reports: str, references: str) -> str:

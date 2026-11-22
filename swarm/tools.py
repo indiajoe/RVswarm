@@ -2,6 +2,7 @@
 inside `workspace/`; the harness, its configuration and the data are unreachable."""
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import shutil
@@ -18,17 +19,26 @@ def _schema(props: dict, required: list[str]) -> dict:
 
 
 class Toolset:
-    """read_roots / write_roots are directories relative to workspace/."""
+    """read_roots / write_roots are directories (or single files) relative to workspace/."""
 
     def __init__(self, read_roots: list[str], write_roots: list[str], alg_dir: Path | None = None,
-                 allow_tests: bool = False, read_only: dict[str, str] | None = None):
+                 allow_tests: bool = False, read_only: dict[str, str] | None = None,
+                 reserved_names: dict[str, str] | None = None, before_tests=None,
+                 library_tests: Path | None = None):
         """read_only: {path relative to workspace/: reason} -- readable, never writable, even inside
-        a write root (e.g. a reduction step reused unchanged from another algorithm)."""
+        a write root (e.g. a reduction step reused unchanged from another algorithm).
+        reserved_names: {file-name pattern: reason} -- names nobody may write anywhere (the modules
+        the orchestrator copies in from the code library, `lib_*.py`).
+        before_tests: called before every `run_tests`; text it returns heads the report.
+        library_tests: a code-library directory; adds the tool `run_library_tests` for it."""
         self.read_roots = [(WORKSPACE / r).resolve() for r in read_roots + write_roots]
         self.write_roots = [(WORKSPACE / r).resolve() for r in write_roots]
         self.read_only = {(WORKSPACE / r).resolve(): why for r, why in (read_only or {}).items()}
+        self.reserved = dict(reserved_names or {})
         self.alg_dir = alg_dir
         self.allow_tests = allow_tests
+        self.before_tests = before_tests
+        self.library_tests = library_tests
         self.tests_run = 0
         self.last_test_ok = False
 
@@ -58,6 +68,11 @@ class Toolset:
                       "test: does the code run on real data?) or a small synthetic Sun; the report says which. "
                       "Returns the audit result, the result report and the log tail. "
                       "Takes a few minutes for heavy algorithms.", "input_schema": _schema({}, [])})
+        if self.library_tests is not None:
+            d.append({"name": "run_library_tests", "description": "Check the code library in your writable "
+                      "directory: the static code audit of every module and test file (the rules for algorithm "
+                      "code), the documentation checks, and then every test function. Returns the report.",
+                      "input_schema": _schema({}, [])})
         return d
 
     # -- execution -----------------------------------------------------------------------
@@ -70,6 +85,9 @@ class Toolset:
         for r, why in self.read_only.items():
             if write and (p == r or r in p.parents):
                 raise PermissionError(f"'{path}' is read-only: {why}")
+        for pat, why in self.reserved.items():
+            if write and fnmatch.fnmatchcase(p.name, pat):
+                raise PermissionError(f"'{path}': {why}")
         return p
 
     def execute(self, name: str, args: dict) -> tuple[str, bool]:
@@ -120,8 +138,20 @@ class Toolset:
         return "edited"
 
     def _t_run_tests(self) -> str:
+        if not self.allow_tests:
+            raise AttributeError("run_tests")
         self.tests_run += 1
+        head = self.before_tests() if self.before_tests else ""
         text, ok = run_toy(self.alg_dir)
+        self.last_test_ok = ok
+        return (head + "\n\n" + text) if head else text
+
+    def _t_run_library_tests(self) -> str:
+        if self.library_tests is None:
+            raise AttributeError("run_library_tests")
+        from . import codelib
+        self.tests_run += 1
+        text, ok = codelib.check(self.library_tests)
         self.last_test_ok = ok
         return text
 
