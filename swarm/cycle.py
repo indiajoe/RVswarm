@@ -46,11 +46,11 @@ from harness import promote
 
 from . import codelib, prompts, registry
 from .llm import LLM, AccountExhausted, BudgetExceeded, Refused
+from .settings import ConfigError, load_cfg, write_local_cfg  # noqa: F401  (also used by transfer.py)
 from .tools import ROOT, WORKSPACE, Toolset, run_toy, toy_fingerprint
 
 STATE = ROOT / "state"
 STATE_FILE = STATE / "swarm_state.json"
-LOCAL_CFG = ROOT / "config" / "local_swarm.yaml"      # this swarm's own settings (not tracked by git)
 PHASES = ["sync_results", "literature", "postmortem", "seminar", "propose", "classify", "debate",
           "moderate", "implement", "toolsmith", "crosspollinate", "digest", "submit"]
 RESULT_KEYS = ("status", "rms_raw_daily", "rms_null_daily", "min_transfer", "max_transfer",
@@ -60,40 +60,6 @@ _reg_lock = threading.Lock()
 
 def log(*a) -> None:
     print(time.strftime("[%m-%d %H:%M:%S]"), *a, flush=True)
-
-
-def _merge(base: dict, over: dict) -> dict:
-    for k, v in over.items():
-        if isinstance(v, dict) and isinstance(base.get(k), dict):
-            _merge(base[k], v)
-        else:
-            base[k] = v                                   # lists and scalars are replaced whole
-    return base
-
-
-def load_cfg(env_overlay: bool = True) -> dict:
-    """config/swarm.yaml, overlaid by config/local_swarm.yaml (this swarm's own settings: its
-    proposer panel after a move, its scope, its pace) and then, if env_overlay, by the file
-    named in $RVSWARM_SWARM_OVERLAY (for example config/trial.yaml: a small, capped trial run)."""
-    cfg = yaml.safe_load((ROOT / "config" / "swarm.yaml").read_text())
-    if LOCAL_CFG.exists():
-        _merge(cfg, yaml.safe_load(LOCAL_CFG.read_text()) or {})
-    over = os.environ.get("RVSWARM_SWARM_OVERLAY") if env_overlay else None
-    if over:
-        p = Path(over)
-        _merge(cfg, yaml.safe_load((p if p.is_absolute() else ROOT / p).read_text()) or {})
-    return cfg
-
-
-def write_local_cfg(key: str, value) -> None:
-    """Set one top-level key of config/local_swarm.yaml (comments in that file are not kept)."""
-    d = (yaml.safe_load(LOCAL_CFG.read_text()) or {}) if LOCAL_CFG.exists() else {}
-    d[key] = value
-    LOCAL_CFG.write_text(
-        "# Settings of THIS swarm that differ from config/swarm.yaml. Not tracked by git.\n"
-        "# Keys here replace those in swarm.yaml; a list replaces the whole list. Rewritten by\n"
-        "# `bin/swarm.sh move` (comments are not kept). See RUNBOOK section 3.6.\n"
-        + yaml.safe_dump(d, sort_keys=False, default_flow_style=None, width=110))
 
 
 @contextmanager
@@ -1781,4 +1747,7 @@ def _run_or_loop(a) -> None:
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except ConfigError as e:
+        sys.exit("Configuration problem; nothing was run:\n  " + str(e).replace("\n", "\n  "))

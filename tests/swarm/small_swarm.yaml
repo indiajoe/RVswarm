@@ -1,0 +1,40 @@
+# A small swarm for the offline tests in tests/swarm/, which run it with canned model replies
+# (RVSWARM_MOCK_LLM=1): the shape of the second trial (config/trial2.yaml) -- 10 proposers, two
+# debate rounds, 5 implementations one after another, no reference reproductions -- so that a mock
+# cycle takes minutes. Like any overlay it may only change settings that exist in config/swarm.yaml.
+# The spending caps are tiny on purpose: if a test ever reached the real API by mistake, the
+# orchestrator would stop before the second call.
+budget:
+  usd_per_cycle: 1
+  usd_per_month: 1
+  usd_total: 1
+
+api:
+  max_concurrency: 1
+
+cycle:
+  debate_rounds: 2
+  select_per_cycle: 5
+  wildcard_slots: 1
+  seminar_topics: 1
+  max_postmortems_per_cycle: 4
+
+proposer_slots:
+  - {id: P01, persona: solar_physicist,        knowledge: full, view: spectra}
+  - {id: P03, persona: stellar_atmospheres,    knowledge: A,    view: spectra}
+  - {id: P05, persona: instrumentalist,        knowledge: B,    view: telemetry_and_spectra}
+  - {id: P06, persona: exoplanet_rv,           knowledge: full, view: time_series}
+  - {id: P07, persona: exoplanet_rv,           knowledge: none, view: ccf_and_indices}
+  - {id: P08, persona: highres_spectroscopist, knowledge: A,    view: spectra}
+  - {id: P09, persona: highres_spectroscopist, knowledge: B,    view: ccf_and_indices}
+  - {id: P10, persona: ml_researcher,          knowledge: B,    view: spectra}
+  - {id: P11, persona: signal_outsider,        knowledge: none, view: any}
+  - {id: P12, persona: bayesian_statistician,  knowledge: A,    view: time_series}
+
+bootstrap_reproductions: []
+
+literature:
+  max_tool_turns: 15
+  topics:
+    - "CCF-shape methods: SCALPELS, FIESTA, CCF PCA, bisector / skew-normal indicators"
+    - "Line-by-line and line-selection methods; formation-depth / temperature-binned RVs; Zeeman-sensitive lines; pairwise GP on lines"

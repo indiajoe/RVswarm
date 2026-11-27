@@ -78,7 +78,8 @@ a result directory (`workspace/results/<id>/<stage>_NN/`).
 | `config/trial.yaml`, `config/trial2.yaml` | overlays for the short capped trial runs (section 6.0) | you |
 | `trials/<name>/` | finished trials kept read-only: copies of `workspace/` and `state/`, the configuration, the cost report (section 6.0; not in git) | `bin/swarm.sh archive` |
 | `baselines/` | 3 reference algorithms + 4 canary cheaters | fixed code |
-| `swarm/` | orchestrator: `cycle.py`, `llm.py`, `prompts.py`, `registry.py`, `tools.py`; `transfer.py` (timing, moving between swarms); `trials.py` (archiving a trial); `codelib.py`, `codelib_runner.py` (the code library, section 7.1) | fixed code |
+| `swarm/` | orchestrator: `cycle.py`, `llm.py`, `prompts.py`, `registry.py`, `tools.py`; `settings.py` (reads and checks `config/swarm.yaml` and its overlays); `transfer.py` (timing, moving between swarms); `trials.py` (archiving a trial); `codelib.py`, `codelib_runner.py` (the code library, section 7.1) | fixed code |
+| `tests/` | `run_all.sh` runs every offline check (section 13): the harness self-test, the orchestrator's tests with a fake model, whole cycles with canned replies; `tests/README.md` lists them | fixed code |
 | `workspace/docs/` | problem brief, data description, algorithm interface (what agents are told) | you |
 | `workspace/literature/` | method cards with citations: a curated library of 57 cards is kept in git (section 6.4) | librarian agent; the curated cards by the humans |
 | `workspace/proposals/cNNN/<id>/` | `PROPOSAL.md`, per round `CRITIQUE_rN_<skeptic>.md` and `DRAFT_rN.md`, final `SPEC.md`; `../DEBATE_SUMMARY.md` | proposers, skeptics |
@@ -300,7 +301,9 @@ bin/swarm.sh move --to ../rvswarm_B --alg c004_P09 --apply           # single pr
 
 After the first move the panel of each swarm lives in `config/local_swarm.yaml` (not in
 git), which overrides `proposer_slots` of `config/swarm.yaml`; edit the panel there from
-then on. Do not run a move with `RVSWARM_SWARM_OVERLAY` pointing at the trial overlay in
+then on. Like every overlay, it may only change settings that exist in `swarm.yaml`, with
+values of the same kind: a misspelt key stops the orchestrator with a list of the problems
+before anything runs (`swarm/settings.py`). Do not run a move with `RVSWARM_SWARM_OVERLAY` pointing at the trial overlay in
 the shell where you later run the loop: the trial overlay replaces the panel.
 
 **3. Keep each swarm to its kind of method.** Otherwise the fast swarm's proposers soon
@@ -431,7 +434,7 @@ Do these in order. Do not start the swarm until all four look right.
 
 ```bash
 # 1. Toy self-test: honest methods pass, three cheaters and forbidden code are caught
-tests/selftest.sh
+tests/selftest.sh          # (tests/run_all.sh runs it together with the orchestrator's tests)
 
 # 2. Queue the reference algorithms and canaries on the REAL data
 bin/swarm.sh init         # copies baselines/ into workspace/, writes tickets
@@ -507,6 +510,7 @@ export ANTHROPIC_API_KEY=sk-ant-...
 export RVSWARM_SWARM_OVERLAY=config/trial2.yaml
 
 bin/swarm.sh status          # must print cycle 1 and limits of 180: the overlay is active
+                             # (an overlay key that swarm.yaml lacks stops it with a message)
 bin/swarm.sh run 2>&1 | tee -a state/trial.log     # ONE cycle, then exits
 ```
 
@@ -1271,6 +1275,7 @@ What to do with these numbers:
 | `code library release vNNN differs from its MANIFEST.json` | a file of a release was edited. Releases must never change (algorithms pinned to them would silently differ): put the file back (the manifest's hashes say which). Library changes go through the toolsmith |
 | log says `toolsmith: no release: the changes did not pass review` | nothing to do: the reviews are in `workspace/codelib/attempts/cNNN/REVIEW.md`, and the next cycle's toolsmith tries again with the same implementations and any new ones |
 | the toolsmith costs more than it saves | set `codelib.enabled: false`; algorithms already pinned keep their copies, new ones are implemented without the library |
+| `Configuration problem; nothing was run:` | each line names a file and a setting: a key in `config/local_swarm.yaml` or the overlay in `$RVSWARM_SWARM_OVERLAY` that `config/swarm.yaml` does not have (usually misspelt; the message suggests the nearest one), a value of the wrong kind, a key written twice, or a role, model tier or price that does not fit. Fix the file and run again |
 
 ## 13. What has and has not been tested
 
@@ -1283,6 +1288,15 @@ analyst, the performance engineer and its optimisation passes. Not yet exercised
 post-mortems, seminars, cross-pollination, resuming an implementation from its saved
 progress, and the changes of 2026-11-22 (reviews through the Batches API, the optimisation
 threshold, the code library and its toolsmith).
+
+**Repeatable tests.** `tests/run_all.sh` runs every offline check that is kept in the
+repository (about 20 minutes; `--quick` leaves out the two mock cycles): the harness
+self-test, the configuration checks, the code library, the spending caps and Batches API
+records, the implementation and toolsmith phases with a fake model, two whole mock cycles,
+and a mock cycle killed and resumed. `tests/README.md` lists what each covers. Run it before
+and after every change to the code. The other items below were checked once, by hand, when
+the feature was built. The checks of 2026-11-22 listed there are now in `tests/swarm/`,
+except the rehearsal on the real `c001_P03`, which depended on the live state.
 
 Tested here:
 

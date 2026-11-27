@@ -1,0 +1,34 @@
+# Tests
+
+Everything here runs offline: no API key, no cluster, no data, nothing billed. The real swarm's
+`state/` and `workspace/` are never read or changed; each test works in a scratch directory under
+`$TMPDIR`, deleted when it passes and kept (and named) when it fails.
+
+```bash
+tests/run_all.sh            # everything, about 20 minutes
+tests/run_all.sh --quick    # without the two mock cycles, about 7 minutes
+```
+
+Run it before and after every change to the code. Each test prints one `ok` or `FAIL` line per check
+and exits with a non-zero status if any check failed; `run_all.sh` prints one line per test.
+
+| test | what it checks | time |
+|---|---|---|
+| `selftest.sh` | the harness on a synthetic Sun: honest baselines pass the gate; the canary cheaters, forbidden code and an attempt to pass results between runs fail; the pre-check; the reduction cache; the filter on what algorithms print; the residual diagnostics | 3 min |
+| `swarm/test_config.py` | `swarm/settings.py`: overlays may only change settings that exist in `config/swarm.yaml`, with values of the same kind; roles, model tiers, prices and limits fit together; every overlay in `config/` is valid; every setting is read by the code | 1.5 min |
+| `swarm/test_codelib.py` | `swarm/codelib.py`, the code library: its checks, releases, copying modules into algorithms, catalog | 0.5 min |
+| `swarm/test_budget_stop.py` | the spending caps, an account without credit, Batches API records and their resumption | 1 min |
+| `swarm/test_implement.py` | the implementation and toolsmith phases with a fake model: resuming after a stop at every step, the optimisation threshold, reviews as one batch, pinning to a library release, the toolsmith's release, repair, rejection and resume paths | 1 min |
+| `swarm/mock_cycles.sh` | two whole cycles with canned replies in a scratch clone: every phase, real audits and self-tests; cycle 2 imports the library release made by cycle 1 | 7 min |
+| `swarm/mock_resume.sh` | one whole cycle killed (`kill -9`) during the implementations and run again | 4 min |
+
+Times are from the development container; most of each is importing the scientific Python stack
+and running algorithms on the synthetic Sun.
+
+The swarm's tests use a fake model (`RVSWARM_MOCK_LLM=1` or a fake API client) and the small test
+swarm in `swarm/small_swarm.yaml`. Shared set-up: `swarm/_common.py` (Python: `setup`, `check`,
+`finish`) and `swarm/_scratch_clone.sh` (a scratch clone of the repository, with the working tree's
+changes, for the mock cycles). `algs/` holds small algorithms the harness self-test uses.
+
+To add a check, put it in the test that covers that part of the code; a new test file goes into
+`run_all.sh` as well.

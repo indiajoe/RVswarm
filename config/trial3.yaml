@@ -8,7 +8,7 @@
 #
 # Run it only after trial 2 has finished (`bin/swarm.sh status` says cycle 2), WITHOUT archiving
 # or resetting: it continues the same swarm, so its implementers can use release v001. Keys here
-# replace those of swarm.yaml (lists are replaced whole). See RUNBOOK section 6.0.
+# replace those of swarm.yaml (lists are replaced whole) and must exist there. See RUNBOOK 6.0.
 #
 # Same shape as the second trial (10 proposers, 2 debate rounds, 5 implementations one after
 # another), so the two compare. Cycle 2 has no evaluation results to read unless the cluster

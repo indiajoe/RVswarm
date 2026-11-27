@@ -1,6 +1,8 @@
 # =============================================================================
 # SWARM CONFIGURATION -- who the agents are, which model each uses, how much they
 # may spend, and how a cycle is shaped.  Edit freely between cycles.
+# This file defines every setting: config/local_swarm.yaml and the overlay named in
+# $RVSWARM_SWARM_OVERLAY may only change settings that exist here (swarm/settings.py).
 # =============================================================================
 models:
   reasoning: claude-fable-5-2      # proposers, skeptics, moderators, post-mortems, seminars, synthesis

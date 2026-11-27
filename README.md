@@ -32,7 +32,8 @@ baselines/   reference algorithms and canary cheaters
 swarm/       the orchestrator that makes the Claude API calls
 workspace/   everything agents read and write: literature, proposals, specs, code,
              results, post-mortems, registry, digests, your suggestions
-tests/       selftest.sh  (harness check on synthetic data; no key or data needed)
+tests/       run_all.sh   (every offline check: harness self-test, orchestrator tests, mock cycles;
+             no key or data needed; see tests/README.md)
 ```
 
 Shortest path to a first run:

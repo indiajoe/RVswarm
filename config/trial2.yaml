@@ -4,7 +4,7 @@
 #
 #     export RVSWARM_SWARM_OVERLAY=config/trial2.yaml
 #
-# Keys given here replace those of swarm.yaml (lists are replaced whole).
+# Keys given here replace those of swarm.yaml (lists are replaced whole) and must exist there.
 # Unset the variable to return to the full configuration.  See RUNBOOK section 6.0.
 #
 # Compared with the first trial (config/trial.yaml, kept in trials/trial1_2026-11-15/):
