@@ -5,6 +5,7 @@
 models:
   reasoning: claude-fable-5-2      # proposers, skeptics, moderators, post-mortems, seminars, synthesis
   implementer: claude-fable-5-2    # writes and reviews algorithm code (a wrong implementation kills a good idea)
+  engineer: claude-opus-5-5        # performance engineer and toolsmith: work that is checked and reviewed afterwards
   routine: claude-sonnet-5-5       # classification, seminar minutes
   clerical: claude-haiku-5-5       # digests and other reporting
 
@@ -27,8 +28,14 @@ roles:
   implement:       {model: implementer, effort: high,   max_tokens: 64000}
   review:          {model: implementer, effort: high,   max_tokens: 96000}   # longest reply in trial 2: 29000
   numerics:        {model: implementer, effort: high,   max_tokens: 96000}   # numerical analyst (skeptic of the code); trial 2: 35000-56000
-  performance:     {model: implementer, effort: high,   max_tokens: 32000}   # performance engineer (CPU time)
-  toolsmith:       {model: implementer, effort: high,   max_tokens: 64000}   # builds the code library (codelib: below)
+  # Opus 5.5 costs half as much per token as Fable 5.2 (cache reads the same) but scores lower on
+  # Artificial Analysis's index (Opus xhigh 58, max 59; Fable high 62, 2026-11-27). So it does
+  # only work whose result is bounded or reviewed: the engineer's estimate only gates the
+  # optimisation pass and sets resources within the harness caps; the toolsmith's code is
+  # released only after the checks and the implementer-tier reviewers. xhigh for the toolsmith,
+  # the long agentic job. Whether the implementer can move too is to be measured, not assumed.
+  performance:     {model: engineer,    effort: high,   max_tokens: 32000}   # performance engineer (CPU time)
+  toolsmith:       {model: engineer,    effort: xhigh,  max_tokens: 64000}   # builds the code library (codelib: below)
   codelib_review:  {model: implementer, effort: high,   max_tokens: 96000}   # code reviewer and numerical analyst of the library
   classify:        {model: routine,     effort: low,    max_tokens: 4000}
   minutes:         {model: routine,     effort: medium, max_tokens: 8000}

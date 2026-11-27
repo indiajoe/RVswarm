@@ -17,9 +17,10 @@
 budget:
   # Expected for this cycle: the debate about 35 USD (trial 2: 35.64), five implementations
   # perhaps 15 to 20 USD each after the changes (trial 2: 24 on average without its cut-off
-  # replies), and the toolsmith at the end of the cycle 20 to 35 USD: about 130 to 170 USD.
+  # replies), and the toolsmith at the end of the cycle 10 to 20 USD (on Opus 5.5 since
+  # 2026-11-27): about 120 to 155 USD.
   # usd_per_cycle counts this cycle only. usd_per_month and usd_total count the whole ledger,
-  # which already holds trial 2 (about 215 USD once it has finished): keep them at that plus
+  # which already holds trial 2 (about 200 USD once it has finished): keep them at that plus
   # the cycle cap, and below what the account holds, with auto-reload off.
   usd_per_cycle: 200
   usd_per_month: 420

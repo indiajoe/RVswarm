@@ -34,6 +34,8 @@ budget:
   # about 1 USD). Then the cycle ends with the new toolsmith phase, which builds the first
   # release of the code library from the five implementations: an estimated 20 to 35 USD
   # (RUNBOOK section 7.1). So raise the three numbers to about 230 before resuming.
+  # 2026-11-27: the toolsmith now runs on Opus 5.5 (an estimated 10 to 20 USD with its Fable
+  # reviews), so about 215 would do; 230 leaves room.
   usd_per_cycle: 180
   usd_per_month: 180
   usd_total: 180

@@ -149,7 +149,7 @@ export ANTHROPIC_API_KEY=sk-ant-...      # on the orchestrator host only
 ```
 
 Requirements on the Anthropic account: access to `claude-fable-5-2` (this model is
-not available under zero-data-retention), the Message Batches API, and -- for the
+not available under zero-data-retention) and `claude-opus-5-5`, the Message Batches API, and -- for the
 librarian -- web search and web fetch enabled in the Console. If web tools are not
 available, set `literature.web: false` in `config/swarm.yaml`; cards are then written
 from model memory and marked UNVERIFIED for you to check.
@@ -577,9 +577,10 @@ the full configuration (`unset RVSWARM_SWARM_OVERLAY`; the full limits apply).
 implementations queued and `c001_P03` waiting only for its performance consult. The
 changes of 2026-11-22 apply when it resumes: the consult goes through the Batches API
 (about 1 USD), and the cycle then ends with the new `toolsmith` phase, which builds the
-first release of the code library from the five implementations (an estimated 20 to 35
-USD; section 7.1). Add credit, set the three numbers in `config/trial2.yaml` to about 230,
-and run the same command as before. Do not archive or reset afterwards: trial 3 is cycle 2
+first release of the code library from the five implementations (an estimated 10 to 20
+USD now that the toolsmith runs on Opus 5.5; section 7.1). Add credit, set the three
+numbers in `config/trial2.yaml` to about 230 (215 would do; the rest is margin), and run
+the same command as before. Do not archive or reset afterwards: trial 3 is cycle 2
 of the same swarm, so that its implementers can use release v001.
 
 ```bash
@@ -706,8 +707,8 @@ or none.
 | `classify` | registrar (routine) | family id, novelty score; new families when warranted |
 | `debate` | 3 skeptics review, the proposer revises; repeated `cycle.debate_rounds` (5) times (reasoning) | per-round critiques and drafts, final `SPEC.md`, `DEBATE_SUMMARY.md` |
 | `moderate` | 2 moderators rank; a fixed rule applies quotas | `SELECTION.md`: 12 ideas, redirects, seminar topics |
-| `implement` | implementer with file tools, toy self-test and the code library; then a code reviewer and a numerical analyst (one batch), up to 4 fix rounds; then a performance engineer and, if the CPU time at stake reaches `optimise_min_core_hours`, one optimisation pass with a fresh review (implementer tier) | code + notes + `REVIEW.md`; ticket for the cluster |
-| `toolsmith` | toolsmith (implementer tier) with file tools and the library's tests; then a code reviewer and a numerical analyst of the library (one batch), up to 2 repair rounds; only when at least 2 implementations passed review since the last release | the next release of `workspace/codelib/` (section 7.1) |
+| `implement` | implementer with file tools, toy self-test and the code library; then a code reviewer and a numerical analyst (one batch), up to 4 fix rounds; then a performance engineer (engineer tier) and, if the CPU time at stake reaches `optimise_min_core_hours`, one optimisation pass with a fresh review (implementer tier) | code + notes + `REVIEW.md`; ticket for the cluster |
+| `toolsmith` | toolsmith (engineer tier) with file tools and the library's tests; then a code reviewer and a numerical analyst of the library (implementer tier, one batch), up to 2 repair rounds; only when at least 2 implementations passed review since the last release | the next release of `workspace/codelib/` (section 7.1) |
 | `crosspollinate` | synthesist (reasoning); every 3rd cycle after the independent phase | briefs addressed to specific proposers |
 | `digest` | reporter (clerical) | one-page summary for you |
 | `submit` | none | runs `submit_command` if configured |
@@ -765,8 +766,15 @@ How your design points are implemented:
   report. Requests for harness-side changes land in `workspace/diagnostic_requests/`
   for you to act on (or not).
 * **Cheaper models for simpler work**: classification and minutes use Sonnet 5.5,
-  digests use Haiku 5.5; proposing, critique, moderation, post-mortems, implementation
-  and review use Fable 5.2. Change any of this under `roles:` in `config/swarm.yaml`.
+  digests use Haiku 5.5; the performance engineer and the toolsmith use Opus 5.5 (the
+  `engineer` tier, since 2026-11-27); proposing, critique, moderation, post-mortems,
+  implementation and review use Fable 5.2. Change any of this under `roles:` in
+  `config/swarm.yaml`. Opus 5.5 costs half as much per token as Fable 5.2 (cache reads
+  cost the same), but on Artificial Analysis's index its best setting scores below Fable
+  at `high` for about the same cost per task. So it gets only work whose result is bounded
+  or reviewed afterwards. Whether the implementer (about three quarters of an
+  implementation's cost) can move too should be measured, for example by implementing
+  trial 2's five specifications again on Opus and comparing the pairs, not assumed.
 
 ### 7.1 The code library
 
@@ -777,7 +785,7 @@ robust-statistics helpers. The code library (`workspace/codelib/`, `swarm/codeli
 turns such code into reviewed, tested building blocks that later implementations import.
 
 * **Toolsmith.** After the implementations of a cycle, if at least `codelib.min_new_algorithms`
-  (2) have passed review since the last release, a toolsmith (implementer tier) reads them --
+  (2) have passed review since the last release, a toolsmith (Opus 5.5 at `xhigh`) reads them --
   starting from an inventory of every function in their code -- and writes what several of
   them need as general, documented functions in flat modules `lib_<topic>.py`, with tests and
   a `CHANGES.md` naming where each piece came from. Its rules are in `codelib/README.md`:
@@ -814,8 +822,9 @@ turns such code into reviewed, tested building blocks that later implementations
 * **Outside the swarm.** A release is a folder of plain Python modules: put it on
   `sys.path` and import. `bin/swarm.sh codelib` lists the releases;
   `bin/swarm.sh codelib --check v003` runs a release's checks and tests again.
-* **Cost.** The toolsmith is about the size of one implementation (an estimated 20 to 35
-  USD per release with its reviews; `bin/swarm.sh costs` reports it as `code library`).
+* **Cost.** The toolsmith's job is about the size of one implementation (an estimated 10 to
+  20 USD per release with its Fable reviews, on Opus 5.5; 20 to 35 on Fable;
+  `bin/swarm.sh costs` reports it as `code library`).
   What it saves -- fewer turns, test runs and repairs, and less new code for the reviewers
   -- has to be measured; trial 3 (section 6.0) is that measurement. Switch: `codelib.enabled`.
 
@@ -1180,7 +1189,7 @@ Per swarm, with 24 proposers, 5 debate rounds and 12 implementations:
 * **Overheads**: moderators (about 2 USD), post-mortems (one per finished evaluation, not
   measured; assume 1 USD each), seminars and digest (a few USD), a literature refresh
   every sixth cycle (about 60 USD, so 10 USD per cycle on average), and the toolsmith
-  (an estimated 20 to 35 USD in a cycle that makes a release; section 7.1).
+  (an estimated 10 to 20 USD in a cycle that makes a release, on Opus 5.5; section 7.1).
 
 | | proposals | implementations | expected cost (USD) |
 |---|---|---|---|
