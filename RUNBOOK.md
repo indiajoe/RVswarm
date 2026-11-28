@@ -80,8 +80,9 @@ a result directory (`workspace/results/<id>/<stage>_NN/`).
 | `baselines/` | 3 reference algorithms + 4 canary cheaters | fixed code |
 | `swarm/` | orchestrator: `cycle.py`, `llm.py`, `prompts.py`, `registry.py`, `tools.py`; `settings.py` (reads and checks `config/swarm.yaml` and its overlays); `transfer.py` (timing, moving between swarms); `trials.py` (archiving a trial); `codelib.py`, `codelib_runner.py` (the code library, section 7.1) | fixed code |
 | `tests/` | `run_all.sh` runs every offline check (section 13): the harness self-test, the orchestrator's tests with a fake model, whole cycles with canned replies; `tests/README.md` lists them | fixed code |
+| `ARCHITECTURE.md`, `CLAUDE.md`, `docs/` | for whoever changes the code: the map of the code and the rules it relies on; the working rules for coding agents; reviews of the design | you, coding agents |
 | `workspace/docs/` | problem brief, data description, algorithm interface (what agents are told) | you |
-| `workspace/literature/` | method cards with citations: a curated library of 57 cards is kept in git (section 6.4) | librarian agent; the curated cards by the humans |
+| `workspace/literature/` | method cards with citations: a curated library of 57 cards is kept in git (section 6.4); cards a swarm's librarian adds later stay out of git | librarian agent; the curated cards by the humans |
 | `workspace/proposals/cNNN/<id>/` | `PROPOSAL.md`, per round `CRITIQUE_rN_<skeptic>.md` and `DRAFT_rN.md`, final `SPEC.md`; `../DEBATE_SUMMARY.md` | proposers, skeptics |
 | `workspace/selected/cNNN_SELECTION.md` | what was chosen, why, quota ledger, redirects | moderators + rule |
 | `workspace/algorithms/<id>/` | `SPEC.md`, `algorithm.py`, `algorithm.yaml`, `IMPLEMENTATION_NOTES.md`, `REVIEW.md`; optional `reduction/` (a preliminary reduction step, section 10.2); optional `lib_*.py` (code-library modules, section 7.1) | implementers, reviewer; a reused `reduction/` and the `lib_*.py` files are copied in by the orchestrator |
@@ -220,7 +221,9 @@ Rules that keep the swarms independent:
   frames. Overlapping epochs weaken the independence of the evidence.
 * **Code fixes go to all three.** Fix this repository, commit, then in each swarm
   `git pull` between cycles. `workspace/`, `state/`, `secrets/` and `config/local.env`
-  are untouched by a pull.
+  are untouched by a pull. Git ignores a swarm's own data, so a commit in a swarm's
+  directory cannot carry it to the others; the exceptions are `workspace/docs/` and the
+  curated library in `workspace/literature/`, which the repository supplies.
 * **Budget is per swarm.** `budget:` in `config/swarm.yaml` is a third of the total
   (section 11). Each swarm keeps its own ledger.
 * **The test frames may be shared** if curating three sets is a burden: they are only
@@ -866,7 +869,9 @@ audit. Agents cannot read that directory.
   proposers see it.
 * **Force an idea into the next cycle**: name the file `PRIORITY_my_idea.md`. It is
   turned into a full specification, reviewed, implemented and evaluated outside the
-  10-idea quota.
+  10-idea quota. If the model declines it or gives no usable specification, the
+  orchestrator's log says so and it is tried again the next cycle; rewording the note
+  may help.
 * **Give the agents more statistics of their residuals.** Every development-data report
   has a section "Residual diagnostics": tables computed by the harness from the
   un-injected run that show the structure of the corrected RVs without the RVs
@@ -1292,8 +1297,9 @@ threshold, the code library and its toolsmith).
 **Repeatable tests.** `tests/run_all.sh` runs every offline check that is kept in the
 repository (about 20 minutes; `--quick` leaves out the two mock cycles): the harness
 self-test, the configuration checks, the code library, the spending caps and Batches API
-records, the implementation and toolsmith phases with a fake model, two whole mock cycles,
-and a mock cycle killed and resumed. `tests/README.md` lists what each covers. Run it before
+records, the implementation and toolsmith phases with a fake model, how the phases record
+their work so that a stop at any moment resumes correctly, two whole mock cycles, and a
+mock cycle killed and resumed. `tests/README.md` lists what each covers. Run it before
 and after every change to the code. The other items below were checked once, by hand, when
 the feature was built. The checks of 2026-11-22 listed there are now in `tests/swarm/`,
 except the rehearsal on the real `c001_P03`, which depended on the live state.

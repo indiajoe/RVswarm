@@ -8,3 +8,10 @@ config/local.env
 *.swp
 config/local_swarm.yaml
 trials/
+# A swarm's own data. Every swarm is a clone of this repository and pulls code from it, so live data
+# committed here would reach the other swarms and break their independence. The repository supplies
+# only workspace/docs/ (the agents' documentation) and the curated literature library committed in
+# workspace/literature/ (git keeps tracking those files). Cards a swarm's librarian adds later stay
+# that swarm's own; add a card to the shared library on purpose, with `git add -f`.
+workspace/*
+!workspace/docs/

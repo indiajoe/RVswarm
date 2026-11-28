@@ -20,7 +20,9 @@ of reviewed, tested building blocks harvested from its implementations, which la
 implementations import and which can be used on their own (RUNBOOK section 7.1).
 
 **Start with [`RUNBOOK.md`](RUNBOOK.md).** It covers setup, validation, running,
-monitoring, steering and the integrity design.
+monitoring, steering and the integrity design. To change the code, read
+[`ARCHITECTURE.md`](ARCHITECTURE.md), the map of the code and the rules it relies on;
+coding agents also follow [`CLAUDE.md`](CLAUDE.md).
 
 Quick orientation:
 

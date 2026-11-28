@@ -548,7 +548,9 @@ class Cycle:
                                                      self.history(sid), directive, "\n\n".join(shared), human,
                                                      scope=self.scope_text(), reductions=reds)
                 meta[pid] = {"slot": sid, "kind": "idea", "redirected": bool(directive)}
-        out = self.llm.call_many("propose", self.system, items, phase_tag=self.tag("propose"))
+        # recorded before the next request, so that a stop there does not pay for these twice
+        n_ideas = self._record_proposals(self.llm.call_many("propose", self.system, items,
+                                                            phase_tag=self.tag("propose")), meta)
 
         ref_items = {}
         if self.n == 1:
@@ -557,18 +559,30 @@ class Cycle:
                 if pid not in self.reg["proposals"]:
                     ref_items[pid] = prompts.reproduce_prompt(method, self.library("full"))
                     meta[pid] = {"slot": None, "kind": "reference"}
+        # A request from the humans (PRIORITY_*.md) counts as done only once it has become a proposal.
         done_h = self.reg.setdefault("human_done", [])
-        for name, text in self.human_suggestions(priority=True).items():
-            if name in done_h:
-                continue
-            pid = f"c{self.n:03d}_H{len(done_h) + 1:02d}"
+        asked = [(name, text) for name, text in self.human_suggestions(priority=True).items() if name not in done_h]
+        for j, (name, text) in enumerate(asked, 1):
+            pid = f"c{self.n:03d}_H{len(done_h) + j:02d}"
             ref_items[pid] = prompts.reproduce_prompt(
                 "A method requested by the human scientists (turn their note into a full specification, "
                 "keeping their intent):\n" + text, self.library("full"))
             meta[pid] = {"slot": None, "kind": "human", "source": name}
-            done_h.append(name)
-        out.update(self.llm.call_many("reproduce", self.system, ref_items, phase_tag=self.tag("reproduce")))
+        out = self.llm.call_many("reproduce", self.system, ref_items, phase_tag=self.tag("reproduce"))
+        for pid in ref_items:
+            if meta[pid]["kind"] != "human":
+                continue
+            if pid in out:
+                done_h.append(meta[pid]["source"])
+            else:
+                log(f"propose: the request human_suggestions/{meta[pid]['source']} got no usable reply (declined, "
+                    "or not a specification); it is tried again next cycle")
+        n_refs = self._record_proposals(out, meta)
+        log(f"propose: {n_ideas + n_refs} proposal(s)")
 
+    def _record_proposals(self, out: dict[str, str], meta: dict[str, dict]) -> int:
+        """Write each reply as a proposal (PROPOSAL.md, its registry entry, a note in the proposer's
+        notebook), then save the registry, whose entry marks the proposal as done. -> how many."""
         for pid, text in out.items():
             body, _, note = text.partition("## Notebook")
             fm, _ = front_matter(body)
@@ -586,7 +600,7 @@ class Cycle:
                 with open(nb, "a") as fh:
                     fh.write(f"\n## Cycle {self.n}\n{note.strip()}\n")
         self.save()
-        log(f"propose: {len(out)} proposal(s)")
+        return len(out)
 
     def classify(self) -> None:
         todo = [p for p in self.this_cycle() if not self.reg["proposals"][p].get("family")]
@@ -613,8 +627,8 @@ class Cycle:
 
     # ---- debate: skeptics <-> proposer, `debate_rounds` times ------------------------------------
     def _finalize(self, pid: str, text: str) -> None:
-        d = pdir(pid, self.reg)
-        (d / "SPEC.md").write_text(text.strip() + "\n")
+        """Make `text` the specification of `pid`. SPEC.md marks its debate as finished (debate() skips
+        proposals that have one), so it is written only after the registry has been saved."""
         fm, _ = front_matter(text)
         p = self.reg["proposals"][pid]
         p["title"] = str(fm.get("title", p["title"]))[:160]
@@ -624,6 +638,8 @@ class Cycle:
         req = fm.get("requires") or []
         p["requires"] = [str(x) for x in (req if isinstance(req, list) else [req])]
         p["status"] = "specified"
+        self.save()
+        (pdir(pid, self.reg) / "SPEC.md").write_text(text.strip() + "\n")
 
     def debate(self) -> None:
         R = max(1, int(self.c.get("debate_rounds", 1)))
@@ -807,10 +823,11 @@ class Cycle:
             L += ["## Redirects for next cycle (computed from family shares)", ""]
             L += [f"- slot {s}: asked to explore {r['family']} ({self.reg['families'][r['family']]['name']}), "
                   f"away from over-represented {r['from_family']}" for s, r in self.reg["redirects"].items()]
-        sel_file.parent.mkdir(exist_ok=True)
-        sel_file.write_text("\n".join(L) + "\n")
+        # SELECTION.md marks moderation as done (see the start of this method), so it is written last
         self.save()
         save_state(self.st)
+        sel_file.parent.mkdir(exist_ok=True)
+        sel_file.write_text("\n".join(L) + "\n")
         log(f"moderate: selected {len(chosen)} of {len(cands) + len(forced)}")
 
     # ---- implementation -------------------------------------------------------------------------

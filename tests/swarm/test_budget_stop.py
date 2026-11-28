@@ -6,6 +6,7 @@ tmp = setup("budget")
 
 import json                                      # noqa: E402
 import os                                        # noqa: E402
+import time                                      # noqa: E402
 import types                                     # noqa: E402
 from pathlib import Path                         # noqa: E402
 
@@ -115,6 +116,45 @@ check("batch: resume returns all three, submits nothing new, adds no ledger rows
       out == {"P01": "A", "P03": "B", "P05": "C (live)"} and created == [3] and len(rows()) - before == 2,
       f"out={out} created={created} new_rows={len(rows()) - before}")
 check("batch: record closed after the resume", not rec.exists() and rec.with_suffix(".done.json").exists())
+check("batch: the record names each request's role and ledger tag",
+      json.loads(rec.with_suffix(".done.json").read_text()).get("tags", {}).get("r0002") == "c001_propose:P05"
+      and json.loads(rec.with_suffix(".done.json").read_text()).get("roles", {}).get("r0002") == "propose")
+
+# 3b. a batch resumed after the requests changed (a PRIORITY file added, a setting changed in between):
+#     the new requests go to a supplementary batch; a reply no longer wanted is billed, so it is priced
+done = lambda cid, text: types.SimpleNamespace(custom_id=cid, result=types.SimpleNamespace(type="succeeded",
+                                                                                           message=message(text)))
+by_batch = {"batch_old": [done("r0000", "P01 reply"), done("r0001", "P03 reply")],
+            "batch_more": [done("r0000", "H01 reply")]}
+sent = []
+llm.client = types.SimpleNamespace(messages=types.SimpleNamespace(batches=types.SimpleNamespace(
+    create=lambda requests: sent.append([r["custom_id"] for r in requests]) or types.SimpleNamespace(id="batch_more"),
+    retrieve=lambda bid: types.SimpleNamespace(processing_status="ended"),
+    results=lambda bid: iter(by_batch[bid]))))
+rec = tmp / "state" / "batches" / "c001_reproduce.json"
+rec.write_text(json.dumps({"batch_id": "batch_old", "ids": {"r0000": "P01", "r0001": "P03"},   # as written
+                           "created": time.time()}))                                         # before 2026-11-27
+reqs = {k: {"role": "reproduce", "system": "system", "user": "u", "schema": None, "tag": f"c001_reproduce:{k}"}
+        for k in ("P03", "H01")}
+before = len(rows())
+out = llm._batch(reqs, "c001_reproduce")[0]
+check("resumed batch: a request asked for since the stop goes to a supplementary batch",
+      out == {"P03": "P03 reply", "H01": "H01 reply"} and sent == [["r0000"]], f"out={out} sent={sent}")
+tags = sorted(json.loads(r)["tag"] for r in rows()[before:])
+check("resumed batch: the reply no longer wanted is priced as well",
+      tags == ["c001_reproduce:H01", "c001_reproduce:P01", "c001_reproduce:P03"], tags)
+check("resumed batch: both records closed",
+      not rec.exists() and rec.with_suffix(".done.json").exists()
+      and (rec.parent / "c001_reproduce_more.done.json").exists(), sorted(p.name for p in rec.parent.iterdir()))
+
+# 3c. with a single request left, a batch sent before the stop is still resumed, not bypassed live
+by_batch["batch_two"] = [done("r0000", "M1 reply"), done("r0001", "M2 reply")]
+rec = tmp / "state" / "batches" / "c001_moderate.json"
+rec.write_text(json.dumps({"batch_id": "batch_two", "ids": {"r0000": "M1", "r0001": "M2"}, "created": time.time()}))
+llm.call = lambda role, system, user, schema=None, tag="", **kw: "live reply"
+out = llm.call_many("moderate", "system", {"M1": "u"}, phase_tag="c001_moderate")
+check("resumed batch with one request left: the reply comes from the batch",
+      out == {"M1": "M1 reply"} and len(sent) == 1 and not rec.exists(), f"out={out} sent={sent}")
 
 # 4. a model missing from the price table is counted at the dearest listed rates
 usd = llm.ledger.add("claude-unlisted-9", types.SimpleNamespace(input_tokens=1_000_000, output_tokens=0), "review", "x", 1)

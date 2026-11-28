@@ -209,7 +209,8 @@ class LLM:
             return {k: self.mock.respond(role, u, schema, k) for k, u in items.items()}
         reqs = {k: {"role": role, "system": system, "user": u, "schema": schema, "tag": f"{phase_tag}:{k}"}
                 for k, u in items.items()}
-        if self.cfg["api"]["use_batches"] and len(items) > 1:
+        # a batch sent for this phase before a stop is resumed, however many requests remain
+        if self.cfg["api"]["use_batches"] and (len(items) > 1 or self._record_file(phase_tag).exists()):
             return self._batch(reqs, phase_tag)[0]
         return self._live_many(reqs)[0]
 
@@ -250,18 +251,26 @@ class LLM:
                     errors[k] = e
         return out, errors
 
+    def _record_file(self, phase_tag: str) -> Path:
+        """Where the Batches API job sent under `phase_tag` is recorded until its replies are used."""
+        return self.state / "batches" / (re.sub(r"[^A-Za-z0-9_.-]", "_", phase_tag) + ".json")
+
     def _batch(self, reqs: dict[str, dict], phase_tag: str) -> tuple[dict, dict]:
         """reqs: {key: {role, system, user, schema, tag}}. Submit once, remember the batch id on disk
         under `phase_tag`, poll until done (resumable). -> ({key: reply}, {key: error}): requests the
-        batch did not answer usably are redone live; errors are those of the live retry."""
+        batch did not answer usably are redone live; errors are those of the live retry.
+
+        A batch resumed after a stop can lack requests that are asked for only now (a PRIORITY file
+        added in between, say): they go to a supplementary batch, recorded under `phase_tag` + "_more".
+        Replies to requests no longer asked for are not used, but they are billed, so they are
+        priced into the ledger all the same."""
         self.ledger.check(self.cycle)
-        bdir = self.state / "batches"
-        bdir.mkdir(parents=True, exist_ok=True)
-        rec_file = bdir / (re.sub(r"[^A-Za-z0-9_.-]", "_", phase_tag) + ".json")
-        ids = {f"r{i:04d}": k for i, k in enumerate(reqs)}
+        rec_file = self._record_file(phase_tag)
+        rec_file.parent.mkdir(parents=True, exist_ok=True)
         if rec_file.exists():
             rec = json.loads(rec_file.read_text())
         else:
+            ids = {f"r{i:04d}": k for i, k in enumerate(reqs)}
             breqs = [{"custom_id": cid, "params": self._params(reqs[k]["role"], reqs[k]["system"], reqs[k]["user"],
                                                                 reqs[k].get("schema"))}
                      for cid, k in ids.items()]
@@ -271,10 +280,14 @@ class LLM:
                 if _out_of_credit(e):
                     raise AccountExhausted(f"the API refused batch {phase_tag}: {e}") from e
                 raise
-            rec = {"batch_id": b.id, "ids": ids, "created": time.time()}
+            # roles and tags: for the ledger rows of replies that are no longer wanted when resumed
+            rec = {"batch_id": b.id, "ids": ids, "created": time.time(),
+                   "roles": {cid: reqs[k]["role"] for cid, k in ids.items()},
+                   "tags": {cid: reqs[k]["tag"] for cid, k in ids.items()}}
             rec_file.write_text(json.dumps(rec))
             print(f"  batch {b.id} submitted for {phase_tag} ({len(breqs)} requests)", flush=True)
         ids = rec["ids"]
+        missing = [k for k in reqs if k not in set(ids.values())]        # asked for after the stop
         deadline = rec["created"] + self.cfg["api"]["batch_max_wait_hours"] * 3600
         while True:
             b = self.client.messages.batches.retrieve(rec["batch_id"])
@@ -287,17 +300,21 @@ class LLM:
         # again when it resumes; they are written to the ledger only the first time.
         already = rec.get("ledgered", False)
         out, errors, redo, cut = {}, {}, [], set()
+        first = next(iter(reqs.values()))
         for res in list(self.client.messages.batches.results(rec["batch_id"])):
             k = ids.get(res.custom_id)
-            if k is None or k not in reqs:
-                continue
-            r = reqs[k]
+            r = reqs.get(k)                          # None: no longer asked for
             if res.result.type != "succeeded":
-                redo.append(k)
+                if r is not None:
+                    redo.append(k)
                 continue
             msg = res.result.message
             if not already:
-                self.ledger.add(msg.model, msg.usage, r["role"], r["tag"], self.cycle, batch=True)
+                role = r["role"] if r else rec.get("roles", {}).get(res.custom_id, first["role"])
+                tag = r["tag"] if r else rec.get("tags", {}).get(res.custom_id, f"{phase_tag}:{k}")
+                self.ledger.add(msg.model, msg.usage, role, tag, self.cycle, batch=True)
+            if r is None:
+                continue
             if msg.stop_reason in ("refusal", "max_tokens"):
                 redo.append(k)
                 if msg.stop_reason == "max_tokens":
@@ -318,6 +335,14 @@ class LLM:
             except (Refused, ValueError) as e:
                 print(f"  {r['tag']} skipped: {e}", flush=True)
                 errors[k] = e
+        if missing:
+            # Sent only after the live retries: a run stopped during those finds this batch's record
+            # when it resumes and has sent no supplementary batch yet, so none is sent twice.
+            print(f"  batch {rec['batch_id']} ({phase_tag}) lacks {len(missing)} request(s) asked for since "
+                  "it was submitted; sending them in a supplementary batch", flush=True)
+            more, more_errors = self._batch({k: reqs[k] for k in missing}, phase_tag + "_more")
+            out.update(more)
+            errors.update(more_errors)
         rec_file.rename(rec_file.with_suffix(".done.json"))
         return out, errors
 
