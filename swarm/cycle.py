@@ -1230,14 +1230,14 @@ class Cycle:
             out.append(pid)
         return sorted(out, key=lambda x: (self.reg["proposals"][x].get("cycle") or 0, x))
 
-    def _library_reviews(self, base: str | None, checks: str, rnd: int) -> dict:
+    def _library_reviews(self, base: str | None, checks: str, rnd: int, subject: str) -> dict:
         """Code reviewer and numerical analyst on the changes to the library (one batch, or live)."""
         material = codelib.review_material(base, codelib.DEV)
         mk = lambda kind, user: {"role": "codelib_review", "system": self.system, "user": user,
-                                 "schema": prompts.CODELIB_REVIEW_SCHEMA, "tag": f"{self.tag(kind)}:library#{rnd}"}
+                                 "schema": prompts.CODELIB_REVIEW_SCHEMA, "tag": f"{self.tag(kind)}:{subject}#{rnd}"}
         got = self.llm.call_set({"review": mk("codelib_review", prompts.codelib_review_prompt(material, checks)),
                                  "numerics": mk("codelib_numerics", prompts.codelib_numerics_prompt(material, checks))},
-                                f"{self.tag('codelib_reviews')}:library#{rnd}",
+                                f"{self.tag('codelib_reviews')}:{subject}#{rnd}",
                                 batch=bool(self.cfg["api"].get("batch_reviews", True)))
         r, n = got["review"], got["numerics"]
         verdict = ("reject" if r["verdict"] == "reject" else
@@ -1246,9 +1246,9 @@ class Cycle:
                 f"{n.get('summary', '')}", "issues": [f"[code reviewer] {i}" for i in r.get("issues", [])]
                 + [f"[numerical analyst] {i}" for i in n.get("issues", [])], "review": r, "numerics": n}
 
-    def _library_review_md(self, v: dict, rnd: int) -> str:
-        L = [f"# Review of the code library changes (cycle {self.n}, round {rnd + 1})", "",
-             f"Verdict: **{v['verdict']}**", "", "## Automatic checks", "", "```", v.get("checks", "").strip(), "```", ""]
+    def _library_review_md(self, v: dict, rnd: int, note: str = "") -> str:
+        L = [f"# Review of the code library changes (cycle {self.n}, round {rnd + 1})", ""] + ([note, ""] if note else [])
+        L += [f"Verdict: **{v['verdict']}**", "", "## Automatic checks", "", "```", v.get("checks", "").strip(), "```", ""]
         if "review" not in v:
             L += ["Not reviewed: the automatic checks failed.", ""]
         for key, who in (("review", "Code reviewer"), ("numerics", "Numerical analyst")):
@@ -1257,11 +1257,37 @@ class Cycle:
                 L += [f"- {i}" for i in v[key].get("issues", [])] + [""]
         return "\n".join(L)
 
+    def _attempt_to_continue(self, state: dict, lc: dict) -> dict | None:
+        """The version of the library that the last library run set aside, if this run should continue it
+        instead of starting afresh: its reviewers asked for changes (`fix`; not a rejection, not an error),
+        no release came out since, and it has been continued fewer than `codelib.continue_attempts` times.
+        -> {attempt, cycle, count, algorithms, review} or None."""
+        runs, limit = state.get("log") or [], int(lc["continue_attempts"])
+        if not runs or limit <= 0:
+            return None
+        last = runs[-1]
+        att, verdict = last.get("attempt"), last.get("verdict")
+        if att is None:              # a run logged before 2026-12-03 left only its outcome line
+            m = re.search(r"did not pass review \((\w+), round \d+\); kept in (\S+)$", last.get("outcome", ""))
+            att, verdict = (m.group(2), m.group(1)) if m else (None, None)
+        count = int(last.get("continuations", 0))
+        if (att is None or verdict != "fix" or count >= limit or last.get("base", codelib.latest()) != codelib.latest()
+                or not (WORKSPACE / att / "REVIEW.md").is_file()):
+            return None
+        algs = last.get("algorithms")
+        if algs is None:             # as that run chose them: what had passed review by its cycle
+            algs = [x for x in self._lib_eligible() if x not in set(state["considered"])
+                    and (self.reg["proposals"][x].get("cycle") or 0) <= last["cycle"]][-int(lc["max_algorithms"]):]
+        return {"attempt": att, "cycle": last["cycle"], "count": count + 1, "algorithms": algs,
+                "review": read(WORKSPACE / att / "REVIEW.md", 60000)}
+
     def toolsmith(self) -> None:
         """The next release of the code library, built from the implementations that passed review since
-        the last one: the toolsmith (an implementer-tier agent) -> automatic checks (audit, documentation,
+        the last one: the toolsmith (an engineer-tier agent) -> automatic checks (audit, documentation,
         stability, tests) -> code reviewer and numerical analyst -> up to `codelib.fix_rounds` repair rounds
-        -> release. Resumes from its last completed step. A failure here never stops the cycle."""
+        -> release. A version that still fails is set aside in codelib/attempts/; the next run continues it
+        with a repair round against its last review (`_attempt_to_continue`), for the implementations it was
+        built from only. Resumes from its last completed step. A failure here never stops the cycle."""
         lc = self.cfg.get("codelib") or {}
         if not lc.get("enabled"):
             return
@@ -1284,7 +1310,16 @@ class Cycle:
             tmp.write_text(json.dumps(prog, indent=1))
             tmp.replace(prog_file)
 
-        if prog is None:
+        att = self._attempt_to_continue(state, lc) if prog is None else None
+        if att:
+            prog = {"cycle": self.n, "stage": "fixing", "round": 0, "new": att["algorithms"], "base": codelib.latest(),
+                    "continues": {k: att[k] for k in ("attempt", "cycle", "count", "review")}}
+            codelib.prepare_dev(prog["base"], attempt=WORKSPACE / att["attempt"])
+            save()
+            newer = [x for x in self._lib_eligible() if x not in set(state["considered"]) | set(prog["new"])]
+            log(f"toolsmith: continuing the version set aside in cycle {att['cycle']} ({att['attempt']}), from its "
+                "last review" + (f"; {len(newer)} newer implementation(s) wait for the next run" if newer else ""))
+        elif prog is None:
             new = [x for x in self._lib_eligible() if x not in set(state["considered"])]
             new = new[-int(lc.get("max_algorithms", 16)):]
             if len(new) < int(lc.get("min_new_algorithms", 2)):
@@ -1296,13 +1331,15 @@ class Cycle:
             save()
         else:
             log(f"toolsmith: continuing from saved progress (stage '{prog['stage']}', round {prog['round'] + 1})")
-        new, base = prog["new"], prog["base"]
+        new, base, att = prog["new"], prog["base"], prog.get("continues")
+        subject = f"library_{Path(att['attempt']).name}" if att else "library"   # names this run in the ledger
+        note = f"Continues the version set aside in cycle {att['cycle']} (`{att['attempt']}/`)." if att else ""
         readable = sorted(set(self._lib_eligible()) | set(new))
         ts = Toolset(read_roots=["docs", "literature", "codelib/README.md", "codelib/CATALOG.md", "codelib/releases"]
                      + [f"algorithms/{x}" for x in readable], write_roots=["codelib/dev"], library_tests=codelib.DEV)
         turns, max_rounds = int(lc.get("max_turns", 60)), int(lc.get("fix_rounds", 2))
         fix_resumed = resumed and prog["stage"] == "fixing"
-        outcome = ""
+        outcome, kept, verdict = "", None, None
         try:
             if prog["stage"] == "started":
                 titles = {x: self.reg["proposals"].get(x, {}).get("title", "") for x in new}
@@ -1313,8 +1350,12 @@ class Cycle:
             while True:
                 rnd = prog["round"]
                 if prog["stage"] == "fixing":
-                    self.llm.agent("toolsmith", self.system, prompts.toolsmith_fix_prompt(prog["verdict"], fix_resumed),
-                                   ts, max(10, turns // 2), tag=f"{self.tag('toolsmith_fix')}:library#{rnd}")
+                    if att and rnd == 0:                 # a set-aside version: its last review, as written
+                        user = prompts.toolsmith_attempt_prompt(att["review"], att["cycle"], fix_resumed)
+                    else:
+                        user = prompts.toolsmith_fix_prompt(prog["verdict"], fix_resumed)
+                    self.llm.agent("toolsmith", self.system, user, ts, max(10, turns // 2),
+                                   tag=f"{self.tag('toolsmith_fix')}:{subject}#{rnd}")
                     fix_resumed = False
                     save(stage="written", round=rnd + 1)
                     continue
@@ -1327,13 +1368,13 @@ class Cycle:
                         break
                     checks, ok = codelib.check(codelib.DEV, base=base, timeout_s=int(lc.get("test_timeout_s", 600)))
                     if ok:
-                        v = self._library_reviews(base, checks, rnd)
+                        v = self._library_reviews(base, checks, rnd, subject)
                     else:                                # not worth a review: straight back to the toolsmith
                         v = {"verdict": "fix", "summary": "The automatic checks failed, so the changes were not "
                              "reviewed.", "issues": ["Automatic checks (audit, documentation, stability, tests):\n"
                                                      + checks[-8000:]]}
                     v["checks"] = checks
-                    (codelib.DEV / "REVIEW.md").write_text(self._library_review_md(v, rnd))
+                    (codelib.DEV / "REVIEW.md").write_text(self._library_review_md(v, rnd, note))
                     save(stage="reviewed", verdict=v)
                     continue
                 if prog["stage"] == "released":
@@ -1352,13 +1393,13 @@ class Cycle:
                     if last and (m.get("cycle"), m.get("base"), m.get("algorithms_considered")) == (self.n, base, new):
                         ver = last
                     else:
-                        ver = codelib.release(self.n, base, self._library_review_md(v, rnd), new)
+                        ver = codelib.release(self.n, base, self._library_review_md(v, rnd, note), new)
                     save(stage="released", version=ver)
                     continue
                 if v["verdict"] == "reject" or rnd >= max_rounds:
-                    dest = codelib.keep_attempt(self.n, self._library_review_md(v, rnd))
+                    kept, verdict = codelib.keep_attempt(self.n, self._library_review_md(v, rnd, note)), v["verdict"]
                     outcome = (f"no release: the changes did not pass review ({v['verdict']}, round {rnd + 1}); kept "
-                               f"in {dest.relative_to(WORKSPACE)}")
+                               f"in {kept.relative_to(WORKSPACE)}")
                     break
                 save(stage="fixing")
         except Refused as e:
@@ -1368,8 +1409,13 @@ class Cycle:
         except Exception as e:                          # the library must never stop the cycle
             outcome = f"no release: orchestrator error {type(e).__name__}: {e}"
         if outcome.startswith("no release") and codelib.DEV.is_dir():
-            codelib.keep_attempt(self.n, f"# Not released (cycle {self.n})\n\n{outcome}\n")
-        state.setdefault("log", []).append({"cycle": self.n, "outcome": outcome})
+            kept = codelib.keep_attempt(self.n, f"# Not released (cycle {self.n})\n\n{outcome}\n")
+        entry = {"cycle": self.n, "outcome": outcome, "base": base, "algorithms": new}   # read by _attempt_to_continue
+        if kept:
+            entry.update(attempt=str(kept.relative_to(WORKSPACE)), verdict=verdict)
+        if att:
+            entry.update(continued=att["attempt"], continuations=att["count"])
+        state.setdefault("log", []).append(entry)
         self.save()
         codelib.write_docs(self.reg)
         prog_file.unlink(missing_ok=True)
@@ -1435,8 +1481,8 @@ class Cycle:
             "redirects for next cycle: " + json.dumps(self.reg.get("redirects", {})),
             "requests to humans: " + (", ".join(str(r.relative_to(WORKSPACE)) for r in reqs) or "none"),
             f"selection document: selected/c{self.n:03d}_SELECTION.md",
-            "pending evaluation tickets: " + str(len(list((STATE / 'eval_queue').glob('*.json'))))
-            + " queued, " + str(len(list((STATE / 'eval_submitted').glob('*.json')))) + " running",
+            f"pending evaluation tickets: {ticket_count('eval_queue', 'queued')}, "
+            f"{ticket_count('eval_submitted', 'running')}",
         ])
         try:
             text = self.llm.call("digest", "You write concise, accurate status reports for scientists.",
@@ -1489,6 +1535,21 @@ def pending_tickets(stages=None) -> list[str]:
             if stages is None or t.get("stage") in stages:
                 out.append(f"{t.get('alg_id')}/{t.get('stage')}")
     return sorted(out)
+
+
+def ticket_count(where: str, word: str) -> str:
+    """The tickets in state/<where> (eval_queue or eval_submitted), for the digest: '12 queued (5 for the
+    swarm's algorithms, 7 for the hand-written baselines and canaries)'. Those are evaluated as well, but
+    are no cycle's proposals, so without the split the counts seem not to match."""
+    ids = []
+    for p in (STATE / where).glob("*.json"):
+        try:
+            ids.append(str(json.loads(p.read_text()).get("alg_id") or ""))
+        except (OSError, json.JSONDecodeError):               # ticket being moved right now
+            continue
+    ref = sum(i.startswith(("baseline_", "canary_")) for i in ids)
+    return f"{len(ids)} {word}" + (f" ({len(ids) - ref} for the swarm's algorithms, {ref} for the hand-written "
+                                   "baselines and canaries)" if ref else "")
 
 
 def hold_reason(cfg: dict, st: dict) -> str | None:
@@ -1569,6 +1630,7 @@ def status() -> None:
 
 
 IMPL_ROLES = ("implement", "review", "numerics", "performance")
+LIB_ROLES = ("toolsmith", "codelib_review")
 
 
 def _tag_parts(tag: str) -> tuple[str, str, str]:
@@ -1579,10 +1641,12 @@ def _tag_parts(tag: str) -> tuple[str, str, str]:
 
 
 def _unit(r: dict) -> str:
-    """One unit of work: one proposal, critique, revision, moderator ranking or literature build, and
-    for the implementation roles one algorithm (all its passes and rounds). Turns of an agent and
-    repeated attempts of a call carry '#...' suffixes and belong to the same unit."""
-    return _tag_parts(r["tag"])[1] if r["role"] in IMPL_ROLES else r["tag"].split("#", 1)[0]
+    """One unit of work: one proposal, critique, revision, moderator ranking or literature build; for
+    the implementation roles one algorithm (all its passes and rounds); for the toolsmith and the
+    library's reviewers one library run (all its rounds: subject `library`, or `library_cNNN` for a run
+    that continues the attempt cNNN). Turns of an agent and repeated attempts of a call carry '#...'
+    suffixes and belong to the same unit."""
+    return _tag_parts(r["tag"])[1] if r["role"] in IMPL_ROLES + LIB_ROLES else r["tag"].split("#", 1)[0]
 
 
 def costs(ledger: str | Path | None = None) -> None:
@@ -1604,8 +1668,8 @@ def costs(ledger: str | Path | None = None) -> None:
             a[k] += r.get(f, 0)
         a["usd"] += r["usd"]
     print("\nPer kind of call. A unit is one job: one proposal, critique, revision, moderator ranking or literature "
-          "build;\nfor implement, review, numerics and performance it is one algorithm with all its passes and rounds. "
-          "USD/unit is what to scale.")
+          "build;\nfor implement, review, numerics and performance it is one algorithm with all its passes and rounds; "
+          "for toolsmith\nand codelib_review one library run with all its rounds. USD/unit is what to scale.")
     print(f"{'cycle':>5} {'role':<15} {'model':<19} {'calls':>6} {'units':>6} {'in kTok':>9} {'cache-rd kTok':>13} "
           f"{'cache-wr kTok':>13} {'out kTok':>9} {'searches':>8} {'USD':>9} {'USD/unit':>9}")
     for (cyc, role, model), a in sorted(agg.items(), key=lambda kv: (kv[0][0], -kv[1]["usd"])):
@@ -1648,12 +1712,17 @@ def costs(ledger: str | Path | None = None) -> None:
                   f"{money(a['performance']):>8} {tot:>8.2f}  {(reg.get(pid) or {}).get('status', '')}")
         print(f"all-in cost of one implementation: mean {sum(totals) / len(totals):.2f} USD "
               f"(lowest {min(totals):.2f}, highest {max(totals):.2f}; {len(totals)} algorithms)")
-    lib = [r for r in rows if r["role"] in ("toolsmith", "codelib_review")]
+    lib = [r for r in rows if r["role"] in LIB_ROLES]
     if lib:
-        cyc = sorted({r["cycle"] for r in lib})
-        print(f"\ncode library: {sum(r['usd'] for r in lib):.2f} USD in cycle(s) {', '.join(map(str, cyc))} "
+        runs: dict = {}                                  # (cycle, run) -> USD, in the order the runs began
+        for r in lib:
+            key = (r["cycle"], _unit(r))
+            runs[key] = runs.get(key, 0.0) + r["usd"]
+        print(f"\ncode library: {sum(r['usd'] for r in lib):.2f} USD in {len(runs)} run(s) "
               f"(toolsmith {sum(r['usd'] for r in lib if r['role'] == 'toolsmith'):.2f}, its reviews "
-              f"{sum(r['usd'] for r in lib if r['role'] == 'codelib_review'):.2f})")
+              f"{sum(r['usd'] for r in lib if r['role'] == 'codelib_review'):.2f}): "
+              + "; ".join(f"cycle {c}" + (f", continuing {s.split('_', 1)[1]}" if s != "library" else "") + f" {u:.2f}"
+                          for (c, s), u in runs.items()))
 
     tok = lambda k: sum(r.get(k, 0) for r in rows) / 1e6
     usd = sum(r["usd"] for r in rows)

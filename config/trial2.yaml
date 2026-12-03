@@ -36,9 +36,10 @@ budget:
   # (RUNBOOK section 7.1). So raise the three numbers to about 230 before resuming.
   # 2026-11-27: the toolsmith now runs on Opus 5.5 (an estimated 10 to 20 USD with its Fable
   # reviews), so about 215 would do; 230 leaves room.
-  usd_per_cycle: 180
-  usd_per_month: 180
-  usd_total: 180
+  # 2026-12-02: credit added; raised to 230 to finish the cycle, which ended at 204.32 USD.
+  usd_per_cycle: 230
+  usd_per_month: 230
+  usd_total: 230
 
 api:
   use_batches: true          # as in the real run (half price); false = faster, twice the price

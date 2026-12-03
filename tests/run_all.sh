@@ -36,6 +36,7 @@ run codelib       "$PY" tests/swarm/test_codelib.py
 run budget_stop   "$PY" tests/swarm/test_budget_stop.py
 run implement     "$PY" tests/swarm/test_implement.py
 run phases        "$PY" tests/swarm/test_phases.py
+run reports       "$PY" tests/swarm/test_reports.py
 run harness       tests/selftest.sh
 if [ $quick = 0 ]; then
   run mock_cycles tests/swarm/mock_cycles.sh

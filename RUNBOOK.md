@@ -488,8 +488,9 @@ nothing has to be submitted.
 | implementer turns, repair rounds | 45, 2 (the limits then) | 70, 4 | 70, 4 | 70, 4 |
 | implementations running at once | 4 (all) | 1 | 1 | up to 6 |
 | numerical analyst, performance engineer, 1-hour cache | not yet written | yes | yes | yes |
-| reviews batched, optimisation threshold, code library | no | no (added after it; the toolsmith runs when it resumes) | yes | yes |
-| spending cap (USD) | 270 | 180 (the account held 192.17) | 200 for the cycle | 1 200 per cycle |
+| reviews batched, optimisation threshold, code library | no | only after the resume: `c001_P03`'s consult and the first library run | yes, after a library run that continues `c001` | yes |
+| spending cap (USD) | 270 | 180 (the account held 192.17), then 230 to finish | 200 for the cycle | 1 200 per cycle |
+| cost (USD; section 11.2) | 147.68 | 204.32 | to be measured (140 to 160 expected) | about 360 per cycle expected (section 11.3) |
 
 Each kind of call runs at full size, so its cost per unit carries over to the full run.
 The first trial is kept read-only in `trials/trial1_2026-11-15/`; its cost report is
@@ -566,8 +567,9 @@ Things to know:
   `state/trial.log` and the state is saved.
 
 **Scaling the result.** `costs` gives the USD per unit of each kind of call (a unit is one
-proposal, one critique, one revision, and for the implementation roles one algorithm with
-all its passes and rounds) and the all-in cost of each implemented algorithm. Multiply by
+proposal, one critique, one revision; for the implementation roles one algorithm with
+all its passes and rounds; for the toolsmith and its reviewers one library run) and the
+all-in cost of each implemented algorithm. Multiply by
 the number of units in a full cycle: 24 proposals; up to 24 x 3 critiques and 24
 revisions per debate round, times 5 rounds (fewer as proposals settle early: see
 `workspace/proposals/c001/DEBATE_SUMMARY.md`); 2 moderator calls; 12 implementations.
@@ -580,30 +582,45 @@ update.
 `--keep-literature` to keep the library). Or keep its output as cycle 1 and continue with
 the full configuration (`unset RVSWARM_SWARM_OVERLAY`; the full limits apply).
 
-**Finishing trial 2, then trial 3.** Trial 2 stopped at its cap (180.33 USD) with four
-implementations queued and `c001_P03` waiting only for its performance consult. The
-changes of 2026-11-22 apply when it resumes: the consult goes through the Batches API
-(about 1 USD), and the cycle then ends with the new `toolsmith` phase, which builds the
-first release of the code library from the five implementations (an estimated 10 to 20
-USD now that the toolsmith runs on Opus 5.5; section 7.1). Add credit, set the three
-numbers in `config/trial2.yaml` to about 230 (215 would do; the rest is margin), and run
-the same command as before. Do not archive or reset afterwards: trial 3 is cycle 2
-of the same swarm, so that its implementers can use release v001.
+**Trial 2, then trial 3.** Trial 2 stopped at its cap (180.33 USD) on 2026-11-22, with
+`c001_P03` waiting only for its performance consult. It was finished on 2026-12-02 with
+the cap raised to 230. The consult went through the Batches API on Opus 5.5 (0.21 USD); its
+estimate of 1 core-hour was below the threshold, so there was no optimisation pass. The
+first library run then made no release: after its two repair rounds the code reviewer and
+the numerical analyst still asked for one change. `ridge_path` took a slow path for designs
+with more features than spectra, and no test covered that case. The work was set aside in
+`workspace/codelib/attempts/c001/`, and the cycle ended at 204.32 USD (section 11.2).
+
+Trial 3 is cycle 2 of the same swarm: do not archive or reset. Since 2026-12-03 a library
+run continues a version that was set aside (section 7.1). So first run the library phase on
+its own: it continues `attempts/c001/` with a repair round against that last review, at
+about 6.5 USD per round, two rounds at most, counted in cycle 2's spending. If the
+reviewers pass it, release `v001` is out before cycle 2's implementers start, so they can
+import it. The library run at the end of cycle 2 then builds `v002` from cycle 2's five
+implementations. If they do not pass it, cycle 2 runs without a library, and its library run
+starts afresh from all ten implementations.
 
 ```bash
 export RVSWARM_SWARM_OVERLAY=config/trial3.yaml     # inside the tmux session, as before
 bin/swarm.sh status          # must print cycle 2 and limits of 200 / 420 / 420
+bin/swarm.sh run --only toolsmith 2>&1 | tee -a state/trial.log    # continues attempts/c001
+bin/swarm.sh codelib         # lists v001 if it passed
 bin/swarm.sh run 2>&1 | tee -a state/trial.log
 bin/swarm.sh costs           # compare the per-algorithm table with trial 2's
 bin/swarm.sh codelib         # releases; workspace/codelib/CATALOG.md says who used what
 ```
 
-What to compare: the all-in cost and number of turns per implementation (trial 2: 24 USD on
-average without its cut-off replies, 11.57 to 41.52 USD), the review and performance
-columns (reviews are now at half price; the optimisation pass should be rare), how many
-implementations import library modules (`algorithm.yaml`, `CATALOG.md`), and the
-`code library` line. Five implementations of different ideas vary a lot in cost, so read
-the comparison as rough.
+What to compare:
+- the all-in cost and number of turns per implementation. Trial 2 averaged 28.98 USD as
+  run; the same calls priced under the current settings come to 16.83 USD (section 11.2).
+- the review and performance columns (reviews are now at half price; the optimisation pass
+  should be rare);
+- the `code library` line, which lists each library run: the one continuing `c001`, and the
+  one at the end of cycle 2;
+- once a release exists, how many implementations import library modules (`algorithm.yaml`,
+  `CATALOG.md`).
+
+Five implementations of different ideas vary a lot in cost, so read the comparison as rough.
 
 ### 6.1 Dry run without spending anything
 
@@ -715,7 +732,7 @@ or none.
 | `debate` | 3 skeptics review, the proposer revises; repeated `cycle.debate_rounds` (5) times (reasoning) | per-round critiques and drafts, final `SPEC.md`, `DEBATE_SUMMARY.md` |
 | `moderate` | 2 moderators rank; a fixed rule applies quotas | `SELECTION.md`: 12 ideas, redirects, seminar topics |
 | `implement` | implementer with file tools, toy self-test and the code library; then a code reviewer and a numerical analyst (one batch), up to 4 fix rounds; then a performance engineer (engineer tier) and, if the CPU time at stake reaches `optimise_min_core_hours`, one optimisation pass with a fresh review (implementer tier) | code + notes + `REVIEW.md`; ticket for the cluster |
-| `toolsmith` | toolsmith (engineer tier) with file tools and the library's tests; then a code reviewer and a numerical analyst of the library (implementer tier, one batch), up to 2 repair rounds; only when at least 2 implementations passed review since the last release | the next release of `workspace/codelib/` (section 7.1) |
+| `toolsmith` | toolsmith (engineer tier) with file tools and the library's tests; then a code reviewer and a numerical analyst of the library (implementer tier, one batch), up to 2 repair rounds; only when at least 2 implementations passed review since the last release, or to continue the version the last run set aside | the next release of `workspace/codelib/` (section 7.1) |
 | `crosspollinate` | synthesist (reasoning); every 3rd cycle after the independent phase | briefs addressed to specific proposers |
 | `digest` | reporter (clerical) | one-page summary for you |
 | `submit` | none | runs `submit_command` if configured |
@@ -805,7 +822,18 @@ turns such code into reviewed, tested building blocks that later implementations
   time limit). If the checks pass, a code reviewer and a numerical analyst review the
   changes (new files in full, changed files as diffs); otherwise the toolsmith gets the
   failures back without a review. Up to `codelib.fix_rounds` (2) repair rounds; work that
-  still fails is kept in `codelib/attempts/cNNN/` and nothing is released that cycle.
+  still fails is kept in `codelib/attempts/cNNN/` with its last review, and nothing is
+  released that cycle.
+* **Continuing a set-aside version.** If the reviewers asked for changes (`fix`, not
+  `reject`) and no release has come out since, the next library run continues that version
+  instead of writing a new one. It copies it back into `codelib/dev/` and starts with a
+  repair round, in which the toolsmith gets the last review as written. Checks and reviews
+  follow as usual, with up to `codelib.fix_rounds` (2) repair rounds in all. The run
+  harvests only the implementations that version was built from; newer ones wait for the
+  run after. A version is continued at most `codelib.continue_attempts` (1) times; after
+  that the next run starts afresh, from all the implementations not yet in a release. To
+  continue one without waiting for the end of the next cycle: `bin/swarm.sh run --only
+  toolsmith`.
 * **Releases.** A release `codelib/releases/vNNN/` holds the modules, tests, `CHANGES.md`,
   the reviews and `MANIFEST.json` with the SHA-256 of every file. It is never changed: the
   orchestrator checks it against the manifest every time it copies from it. `CATALOG.md`
@@ -829,11 +857,15 @@ turns such code into reviewed, tested building blocks that later implementations
 * **Outside the swarm.** A release is a folder of plain Python modules: put it on
   `sys.path` and import. `bin/swarm.sh codelib` lists the releases;
   `bin/swarm.sh codelib --check v003` runs a release's checks and tests again.
-* **Cost.** The toolsmith's job is about the size of one implementation (an estimated 10 to
-  20 USD per release with its Fable reviews, on Opus 5.5; 20 to 35 on Fable;
-  `bin/swarm.sh costs` reports it as `code library`).
-  What it saves -- fewer turns, test runs and repairs, and less new code for the reviewers
-  -- has to be measured; trial 3 (section 6.0) is that measurement. Switch: `codelib.enabled`.
+* **Cost.** Measured once, in trial 2 (five implementations): 23.78 USD for a run with two
+  repair rounds that ended without a release.
+  - The toolsmith's first version cost 8.39 USD and its review 2.24.
+  - Each repair round cost about 4.2 USD and its review 2.1 to 2.7.
+  - So a run whose first review passes costs about 11 USD, and each repair round adds about 6.5.
+
+  `bin/swarm.sh costs` reports it as `code library`. What the library saves (fewer turns,
+  test runs and repairs, and less new code for the reviewers) has yet to be measured.
+  Switch: `codelib.enabled`.
 
 ## 8. Monitoring
 
@@ -1145,9 +1177,9 @@ queries its value erodes; and the ten-centimetre criterion is evaluated on the S
   lower `select_per_cycle`, `implement_max_turns` or `implement_fix_rounds`, or switch off
   `numerics_review` or `performance_review`.
 
-### 11.2 What the trial run measured (2026-11-15)
+### 11.2 What the trials measured
 
-One reduced cycle (4 proposers, 2 debate rounds, 4 implementations, 2 literature
+**First trial (2026-11-15).** One reduced cycle (4 proposers, 2 debate rounds, 4 implementations, 2 literature
 topics; `config/trial.yaml`) cost an estimated 147.68 USD and took 6 h 32 min. Its files
 are kept in `trials/trial1_2026-11-15/`, and `COSTS.txt` there is the output of
 `bin/swarm.sh costs` for it.
@@ -1176,34 +1208,98 @@ About half of the spending was waste, from two causes that are now fixed:
 
 In the debate no proposal settled in round 1 and 3 of 5 settled in round 2.
 
+**Second trial (2026-11-21 to 2026-12-02).** One reduced cycle with 10 proposers, 2 debate
+rounds and 5 implementations at full settings, one at a time (`config/trial2.yaml`), cost an
+estimated 204.32 USD: 180.33 until its cap stopped it, then 23.99 to finish.
+`bin/swarm.sh costs` prints its tables (cycle 1).
+
+The orchestrator worked for 16 h 20 min:
+
+| step | time |
+|---|---|
+| proposals | 10 min |
+| debate (four batches) | 25 min |
+| five implementations, one at a time | 14 h 25 min (about 8.5 h of it waiting for local work, mostly self-tests on the synthetic Sun) |
+| library run | 69 min |
+
+| kind of call | units | output tokens | cost (USD) | per unit, as run | per unit, settings since |
+|---|---|---|---|---|---|
+| proposal | 10 | 431k | 11.67 | 1.17 | 1.17 |
+| critique | 60 | 239k | 7.89 | 0.13 | 0.13 |
+| revision | 17 | 624k | 14.69 | 1.10 (round 1), 0.52 (round 2) | the same |
+| moderator | 2 | 12k | 1.26 | 0.63 | 0.63 (grows with the number of proposals) |
+| implementation, all-in | 5 | 2.2M | 144.90 | 28.98 (11.57 to 41.52) | 16.83 (7.62 to 24.34) |
+| library run (toolsmith and its reviews) | 1 | 598k | 23.78 | 23.78 (two repair rounds, no release) | 11, plus 6.5 per repair round |
+| classification, digest | 11 | 4k | 0.12 | 0.01 | 0.01 |
+
+* **Implementations.** Of the 144.90 USD:
+
+  | part | USD | share |
+  |---|---|---|
+  | first versions | 60.65 | 42 % |
+  | numerical analyst | 26.26 | 18 % |
+  | numerical analyst's replies cut off at its old output limit | 20.96 | 14 % |
+  | code reviewer | 16.59 | 11 % |
+  | repairs | 13.62 | 9 % |
+  | performance consults | 4.82 | 3 % |
+  | optimisation passes | 2.02 | 1 % |
+
+  The last column of the first table prices the same calls under the settings changed since:
+  - output limits above the longest replies, so no reply is cut off;
+  - reviews and the consult through the Batches API, at half price;
+  - the consult on Opus 5.5;
+  - no optimisation pass below 4 core-hours. None of the five reached that threshold (the
+    highest estimate was 1 core-hour), so neither the passes nor the re-reviews and repairs
+    after them would have run.
+
+  The implementer's own turns are 13.92 of the 16.83 USD.
+* **Debate.** No proposal settled in round 1 and 3 of 10 settled in round 2. A revision in
+  round 2 cost half as much as one in round 1.
+
 ### 11.3 Cost of one cycle at full scale
 
 Per swarm, with 24 proposers, 5 debate rounds and 12 implementations:
 
-    cost of a cycle  =  3 USD x proposals  +  25 USD x implementations  +  overheads
+    cost of a cycle  =  4.5 USD x proposals  +  17 USD x implementations  +  overheads
 
-* **3 USD per proposal** = the proposal (0.92) plus its share of critiques and revisions
-  through the debate, at the settling rate seen in the trial. Measured.
-* **25 USD per implementation**, including its reviews and repairs. Trial 2 (five
-  implementations at full settings) measured 24 USD on average once the 21 USD lost to the
-  numerical analyst's cut-off replies is removed (11.57 to 41.52 USD as run). Of its
-  144.70 USD: first versions 42 %; the performance consult, the optimisation passes and the
-  reviews and repairs after them 19 %; the cut-off replies 14 %; the numerical analyst 11 %;
-  the code reviewer 7 %; repairs 6 %. Most of it is the model's reasoning: output tokens
-  cost five times input, and the final code and notes are only 9 to 18 % of what the
-  implementers wrote. Three changes made since should bring it to perhaps 15 to 20 USD --
-  the reviews at half price (about 5 USD), the optimisation pass only above 4 core-hours
-  (it cost 6 to 18 USD where it ran), higher reply limits -- plus whatever the code library
-  saves. **Trial 3 measures this (section 6.0); until then keep 25 USD.**
-* **Overheads**: moderators (about 2 USD), post-mortems (one per finished evaluation, not
-  measured; assume 1 USD each), seminars and digest (a few USD), a literature refresh
-  every sixth cycle (about 60 USD, so 10 USD per cycle on average), and the toolsmith
-  (an estimated 10 to 20 USD in a cycle that makes a release, on Opus 5.5; section 7.1).
+The per-unit numbers come from trial 2 (section 11.2), the literature refresh from trial 1.
+
+* **4.5 USD per proposal** (3.5 to 6.5). This is the proposal itself (1.17), plus its
+  share of the critiques (0.13 each, three per open proposal in every round) and of the
+  revisions (1.10 in round 1, 0.52 after) over five rounds.
+  - Trial 2 measured the first two rounds: 3.43 USD per proposal.
+  - Rounds 3 to 5 assume that 30 % of the open proposals settle in each round, as in
+    trial 2's second round.
+  - If none settled, it would be 6.3 USD; if 60 % did (trial 1), 3.6.
+* **17 USD per implementation** (12 to 25), with its reviews, repairs and performance
+  consult. This is trial 2's five implementations priced under the settings changed since
+  it ran.
+  - As run they cost 29 USD on average, and 25 without the numerical analyst's cut-off
+    replies.
+  - The implementer's own turns are 14 of the 17 USD. Most of that is the model's
+    reasoning: output tokens cost five times as much as input, and the final code and notes
+    are only 9 to 18 % of what the implementers wrote.
+  - What the code library saves is not included.
+
+  **Trial 3 measures the 17 USD (section 6.0).**
+* **Overheads, about 50 USD** (35 to 70):
+
+  | item | cost (USD) |
+  |---|---|
+  | moderators, for 24 proposals | about 3 |
+  | post-mortems, one per finished evaluation, at most 16 | assume 1 each (not measured) |
+  | seminars | a few (not measured) |
+  | literature refresh, every sixth cycle | about 60, so 10 per cycle on average |
+  | library run | 11 when its first review passes, plus about 6.5 per repair round (section 7.1) |
+
+  Classification and the digest cost cents. Cross-pollination is one call every third cycle.
 
 | | proposals | implementations | expected cost (USD) |
 |---|---|---|---|
-| a normal cycle | 24 | 12 | about 400 (range 300 to 550) |
-| cycle 1 (adds 6 reproductions; no literature build while the curated library is in place) | 30 | 18 | about 560 (range 420 to 740) |
+| a normal cycle | 24 | 12 | about 360 (range 260 to 530) |
+| cycle 1 (adds 6 reproductions; no literature build while the curated library is in place) | 30 | 18 | about 470 (range 340 to 690) |
+
+At 25 USD per implementation a normal cycle would cost about 460 USD.
 
 Later cycles carry more history in each prompt, so expect the cost per cycle to drift
 upwards over the run. The upper ends of the ranges allow for that.
@@ -1214,23 +1310,27 @@ The budget is 200 000 USD for three swarms over six months.
 
 The number of cycles is set by time, not by money. The orchestrator part of a full
 cycle should take roughly 8 to 12 hours (literature about 1.5 h in the cycles that have
-it, ten debate batches 2 to 4 h, implementation 3 to 5 h). Then the cluster runs the
-screen, full and sealed evaluations. **That turnaround has not been measured.** At one
-cycle every one to two days a swarm completes 90 to 180 cycles in six months.
+it, ten debate batches 2 to 4 h, implementation 3 to 5 h, the library run about 1 h). In
+trial 2 the debate's four batches took 25 minutes. An implementation took 2.9 hours on
+average, one at a time, more than half of it waiting for self-tests on the synthetic Sun.
+Then the cluster runs the screen, full and sealed evaluations. **That turnaround has not
+been measured.** At one cycle every one to two days a swarm completes 90 to 180 cycles in
+six months.
 
 | per swarm | cycles in 6 months | cost per cycle (USD) | six months (USD) |
 |---|---|---|---|
-| slow, cheap | 90 | 300 | 27 000 |
-| expected | 120 | 400 | 48 000 |
-| fast, expensive | 180 | 550 | 99 000 (stops at the 66 000 limit) |
+| slow, cheap | 90 | 260 | 23 400 |
+| expected | 120 | 360 | 43 200 |
+| fast, expensive | 180 | 530 | 95 400 (stops at the 66 000 limit) |
 
 | three swarms | six months (USD) |
 |---|---|
-| slow, cheap | 81 000 |
-| expected | about 144 000 |
+| slow, cheap | 70 200 |
+| expected | about 130 000 |
 | upper bound enforced by the limits | 198 000 |
 
-So the expected spending is about 70 % of the budget, and the limits in
+So the expected spending is about 65 % of the budget, or about 83 % if an implementation
+stays at 25 USD. The limits in
 `config/swarm.yaml` (66 000 USD in total and 11 000 USD per month for each swarm)
 guarantee that the three ledgers together cannot pass 198 000 USD. The remaining 2 000
 USD covers overshoot of work in flight and the difference between the ledger and the
@@ -1238,9 +1338,13 @@ invoice.
 
 What to do with these numbers:
 
-* **After the first five cycles of one swarm**, run `bin/swarm.sh costs` and replace the
-  25 USD and the cycle duration above with what was measured. Those two numbers carry
-  almost all of the uncertainty.
+* **After the first five cycles of one swarm**, run `bin/swarm.sh costs`. Replace these
+  numbers above with what was measured:
+  - the 17 USD per implementation;
+  - the 4.5 USD per proposal;
+  - the cycle duration.
+
+  They carry almost all of the uncertainty.
 * **If spending runs ahead** (more than 11 000 USD per swarm per month), the monthly
   limit pauses the swarm. Lower `select_per_cycle` or `implement_fix_rounds`, or switch
   off `performance_review`, rather than waiting for the month to end.
@@ -1278,7 +1382,7 @@ What to do with these numbers:
 | `sbatch` rejects flags | adjust `RVSWARM_SBATCH_*` in `config/cluster.env` (`RVSWARM_SBATCH_EXTRA` takes any extra flags) |
 | want to start over | `bin/swarm.sh archive NAME --reset` keeps everything in `trials/NAME/`, then empties the swarm and runs `init` (section 6.0) |
 | `code library release vNNN differs from its MANIFEST.json` | a file of a release was edited. Releases must never change (algorithms pinned to them would silently differ): put the file back (the manifest's hashes say which). Library changes go through the toolsmith |
-| log says `toolsmith: no release: the changes did not pass review` | nothing to do: the reviews are in `workspace/codelib/attempts/cNNN/REVIEW.md`, and the next cycle's toolsmith tries again with the same implementations and any new ones |
+| log says `toolsmith: no release: the changes did not pass review` | nothing to do: the reviews are in `workspace/codelib/attempts/cNNN/REVIEW.md`. The next library run continues that version from its review, or starts afresh if it was rejected or already continued (section 7.1). `bin/swarm.sh run --only toolsmith` runs it now instead of at the end of the next cycle |
 | the toolsmith costs more than it saves | set `codelib.enabled: false`; algorithms already pinned keep their copies, new ones are implemented without the library |
 | `Configuration problem; nothing was run:` | each line names a file and a setting: a key in `config/local_swarm.yaml` or the overlay in `$RVSWARM_SWARM_OVERLAY` that `config/swarm.yaml` does not have (usually misspelt; the message suggests the nearest one), a value of the wrong kind, a key written twice, or a role, model tier or price that does not fit. Fix the file and run again |
 
@@ -1287,19 +1391,26 @@ What to do with these numbers:
 Tested with the live API: the first trial (2026-11-15, section 11.2), one reduced cycle
 through every phase that occurs in cycle 1 -- literature with web search, proposals,
 classification, two debate rounds, moderation, four implementations with code review,
-digest; and the second trial (2026-11-21/22, section 6.0), ten proposers and five
+digest; and the second trial (2026-11-21 to 12-02, sections 6.0 and 11.2), ten proposers and five
 implementations at full settings, with repair rounds, the 1-hour cache, the numerical
-analyst, the performance engineer and its optimisation passes. Not yet exercised live:
-post-mortems, seminars, cross-pollination, resuming an implementation from its saved
-progress, and the changes of 2026-11-22 (reviews through the Batches API, the optimisation
-threshold, the code library and its toolsmith).
+analyst, the performance engineer and its optimisation passes. Its resume on 2026-12-02
+exercised:
+- resuming an implementation from its saved progress;
+- the performance engineer on Opus 5.5 through the Batches API;
+- the optimisation threshold;
+- a library run on Opus 5.5, with its checks, its reviews through the Batches API and two
+  repair rounds. It ended without a release.
+
+Not yet exercised live: post-mortems, seminars, cross-pollination, the code review and
+numerical analysis of an implementation through the Batches API, continuing a set-aside
+library version, a library release and its use by implementers.
 
 **Repeatable tests.** `tests/run_all.sh` runs every offline check that is kept in the
 repository (about 20 minutes; `--quick` leaves out the two mock cycles): the harness
 self-test, the configuration checks, the code library, the spending caps and Batches API
 records, the implementation and toolsmith phases with a fake model, how the phases record
-their work so that a stop at any moment resumes correctly, two whole mock cycles, and a
-mock cycle killed and resumed. `tests/README.md` lists what each covers. Run it before
+their work so that a stop at any moment resumes correctly, the `costs` report and the
+digest's facts, two whole mock cycles, and a mock cycle killed and resumed. `tests/README.md` lists what each covers. Run it before
 and after every change to the code. The other items below were checked once, by hand, when
 the feature was built. The checks of 2026-11-22 listed there are now in `tests/swarm/`,
 except the rehearsal on the real `c001_P03`, which depended on the live state.
@@ -1346,6 +1457,13 @@ Tested here:
   full mock cycles in a scratch copy, in which cycle 2's implementations imported release
   v001 and their copies passed the harness audit and ran on the synthetic Sun; and moving
   such an algorithm to another swarm.
+* The changes of 2026-12-03, with a fake model only: continuing a set-aside library version
+  (also after a stop inside its first repair round, and from a run logged in the old
+  format), and not continuing one that was rejected or already continued; `costs` counting
+  one library run as one unit; the digest counting the baselines' and canaries' tickets
+  apart. On the live swarm, read-only: the next library run would continue
+  `codelib/attempts/c001` with cycle 1's five implementations, and `costs` reports trial 2's
+  library run as one unit of each role.
 
 Not tested here, because this container has no API key, no `sbatch` and only 16
 spectra from one hour:

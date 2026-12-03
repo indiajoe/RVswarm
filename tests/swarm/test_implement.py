@@ -161,14 +161,14 @@ class FakeLLM:
         raise AssertionError(role)
 
 
-def make_cycle(llm, pid=None, lib=False, reg=None):
+def make_cycle(llm, pid=None, lib=False, reg=None, n=1, cont=1):
     cyc = C.Cycle.__new__(C.Cycle)
-    cyc.n, cyc._system, cyc.llm = 1, "system", llm
+    cyc.n, cyc._system, cyc.llm = n, "system", llm
     cyc.reg = reg or {"proposals": {pid: {"parents": [], "status": "selected", "selected": True, "title": "t",
                                           "family": "F03"}}}
     cyc.cfg = {"api": {"batch_reviews": True, "use_batches": True},
                "codelib": {"enabled": lib, "min_new_algorithms": 2, "max_algorithms": 16, "max_turns": 60,
-                           "fix_rounds": 2, "test_timeout_s": 60}}
+                           "fix_rounds": 2, "continue_attempts": cont, "test_timeout_s": 60}}
     cyc.c = {"implement_fix_rounds": 4, "implement_max_turns": 70, "numerics_review": True,
              "performance_review": True, "optimise_min_core_hours": 4}
     cyc.save = lambda: None
@@ -387,8 +387,8 @@ def lib_reg(ids, status="queued:screen"):
     return reg
 
 
-def run_toolsmith(llm, reg, stop_ok=False):
-    cyc = make_cycle(llm, lib=True, reg=reg)
+def run_toolsmith(llm, reg, stop_ok=False, **kw):
+    cyc = make_cycle(llm, lib=True, reg=reg, **kw)
     logged.clear()
     try:
         cyc.toolsmith()
@@ -514,6 +514,101 @@ cyc, msg = run_toolsmith(FakeLLM(), json.loads(json.dumps(reg)))
 check("stopped before the registry was saved: the release is recorded, not repeated",
       len(CL.releases()) == n_before and "c002_I1" in cyc.reg["codelib"]["considered"]
       and cyc.reg["codelib"]["releases"][-1]["version"] == CL.latest(), (msg, CL.releases()))
+
+print("--- the toolsmith continues a version that was set aside")
+kinds_of = lambda llm: [k for k, t, u in llm.calls]
+fail = lambda subject: {f"c001_codelib_numerics:{subject}#{r}": "fix" for r in range(3)}   # all three reviews
+
+
+def set_aside(ids):
+    """A library run whose reviews keep asking for changes. -> (cycle, its FakeLLM, its log entry)."""
+    llm = FakeLLM(lib_review=fail("library"))
+    cyc, msg = run_toolsmith(llm, lib_reg(ids))
+    return cyc, llm, cyc.reg["codelib"]["log"][-1]
+
+
+def continuing(prev, **kw):
+    """A FakeLLM for the run after `prev` (whose repair rounds rewrite prev's module)."""
+    llm = FakeLLM(**kw)
+    llm.k = prev.k
+    return llm
+
+
+cyc, llm, entry = set_aside(["c002_J1", "c002_J2"])
+check("a version set aside is logged with its directory, verdict, base and implementations",
+      entry.get("verdict") == "fix" and entry.get("base") == CL.latest() and entry.get("algorithms") == ["c002_J1", "c002_J2"]
+      and (C.WORKSPACE / entry.get("attempt", "-") / "REVIEW.md").is_file() and "continued" not in entry, entry)
+att = entry["attempt"]
+cyc.reg["proposals"]["c002_J3"] = lib_reg(["c002_J3"])["proposals"]["c002_J3"]     # passed review since
+before, llm2 = CL.latest(), continuing(llm)
+cyc, msg = run_toolsmith(llm2, cyc.reg)
+first = llm2.calls[0] if llm2.calls else ("", "", "")
+sub = f"library_{Path(att).name}"
+check("the next run continues it: no new first version; a repair round given the last review as written",
+      kinds_of(llm2)[:1] == ["toolsmith_fix"] and "toolsmith" not in kinds_of(llm2) and first[1] == f"c001_toolsmith_fix:{sub}#0"
+      and "set aside at the end of cycle 1" in first[2] and "issue from c001_codelib_numerics:library#2" in first[2]
+      and "stopped before it finished" not in first[2], short(llm2.calls))
+check("... reviewed and released, from the set-aside files, for the attempt's implementations only",
+      msg.startswith("toolsmith: released") and CL.latest() != before and f"lib_x{llm.k}" in msg
+      and CL.manifest(CL.latest())["algorithms_considered"] == ["c002_J1", "c002_J2"]
+      and cyc.reg["codelib"]["considered"] == ["c002_J1", "c002_J2"]
+      and any("set aside in cycle 1" in m and "1 newer implementation(s) wait for the next run" in m for m in logged),
+      (msg, logged))
+check("... as one run in the ledger (tag subject library_<attempt>); the release and the log say what it continued",
+      all(t.split(":")[1].split("#")[0] == sub for k, t, u in llm2.calls)
+      and f"Continues the version set aside in cycle 1 (`{att}/`)" in (CL.RELEASES / CL.latest() / "REVIEW.md").read_text()
+      and cyc.reg["codelib"]["log"][-1].get("continued") == att and cyc.reg["codelib"]["log"][-1].get("continuations") == 1
+      and (C.WORKSPACE / att / "REVIEW.md").is_file(), [t for k, t, u in llm2.calls])
+
+cyc, llm, entry = set_aside(["c002_K1", "c002_K2"])
+llm2 = continuing(llm, lib_review=fail(f"library_{Path(entry['attempt']).name}"))
+cyc, msg = run_toolsmith(llm2, cyc.reg)
+again = cyc.reg["codelib"]["log"][-1]
+check("a continuation that still fails after its two repair rounds is set aside in turn",
+      "no release" in msg and kinds_of(llm2).count("toolsmith_fix") == 2 and again.get("continued") == entry["attempt"]
+      and again.get("continuations") == 1 and again.get("attempt") not in (None, entry["attempt"]), (msg, again))
+llm3 = FakeLLM()
+cyc, msg = run_toolsmith(llm3, cyc.reg)
+check("... and the run after it starts afresh (continue_attempts: 1)",
+      kinds_of(llm3)[:1] == ["toolsmith"] and msg.startswith("toolsmith: released")
+      and CL.manifest(CL.latest())["algorithms_considered"] == ["c002_K1", "c002_K2"], (msg, short(llm3.calls)))
+
+llm = FakeLLM(lib_review={"c001_codelib_review:library#0": "reject"})
+cyc, msg = run_toolsmith(llm, lib_reg(["c002_L1", "c002_L2"]))
+llm2 = FakeLLM()
+cyc, msg2 = run_toolsmith(llm2, cyc.reg)
+check("a rejected version is not continued: the next run writes a new one",
+      "(reject, round 1)" in msg and kinds_of(llm2)[:1] == ["toolsmith"] and msg2.startswith("toolsmith: released"), (msg, msg2))
+
+cyc, llm, entry = set_aside(["c002_M1", "c002_M2"])
+llm2 = FakeLLM()
+cyc, msg = run_toolsmith(llm2, cyc.reg, cont=0)
+check("continue_attempts: 0 -- never continued", kinds_of(llm2)[:1] == ["toolsmith"] and msg.startswith("toolsmith: released"),
+      (msg, short(llm2.calls)))
+
+# logged before 2026-12-03 (trial 2's run): only the outcome line; the run's implementations are those of its cycle
+cyc, llm, entry = set_aside(["c002_N1", "c002_N2"])
+cyc.reg["codelib"]["log"][-1] = {"cycle": 1, "outcome": entry["outcome"]}
+cyc.reg["proposals"]["c002_N3"] = dict(lib_reg(["c002_N3"])["proposals"]["c002_N3"], cycle=2)
+llm2 = continuing(llm)
+cyc, msg = run_toolsmith(llm2, cyc.reg, n=2)
+check("a version set aside under the old log format is continued too, for the implementations of its cycle",
+      kinds_of(llm2)[:1] == ["toolsmith_fix"] and llm2.calls[0][1].startswith("c002_toolsmith_fix:library_c001")
+      and msg.startswith("toolsmith: released")
+      and CL.manifest(CL.latest())["algorithms_considered"] == ["c002_N1", "c002_N2"], (msg, short(llm2.calls)))
+
+cyc, llm, entry = set_aside(["c002_P1", "c002_P2"])
+sub = f"library_{Path(entry['attempt']).name}"
+llm2 = continuing(llm, stop_in=f"c001_toolsmith_fix:{sub}#0")
+cyc, msg = run_toolsmith(llm2, cyc.reg, stop_ok=True)
+saved = json.loads((C.STATE / "codelib_progress.json").read_text())
+llm2.calls.clear()
+cyc, msg = run_toolsmith(llm2, cyc.reg)
+first = llm2.calls[0] if llm2.calls else ("", "", "")
+check("stopped inside the continuation's first repair: redone with the same review, told its files are there",
+      saved.get("stage") == "fixing" and saved.get("continues", {}).get("attempt") == entry["attempt"]
+      and first[1] == f"c001_toolsmith_fix:{sub}#0" and "set aside at the end of cycle 1" in first[2]
+      and "stopped before it finished" in first[2] and msg.startswith("toolsmith: released"), (msg, short(llm2.calls)))
 
 print("--- batched calls with different roles (fake Batches API)")
 cfg = C.load_cfg()

@@ -177,7 +177,7 @@ def agent(role: str, user: str, toolset, tag: str) -> str:
         toolset.execute("write_file", {"path": "literature/INDEX.md", "content": "# Index\n- scalpels\n- fiesta\n- lbl\n"})
         return "mock library written"
     if role == "toolsmith":
-        if "were found:" not in user:              # the first pass, not a repair round
+        if "were found:" not in user and "as it was set aside" not in user:   # the first pass, not a repair round
             for path, content in (("lib_mock.py", LIB_MOCK), ("lib_mock_base.py", LIB_MOCK_BASE),
                                   ("tests/test_lib_mock.py", TEST_LIB_MOCK),
                                   ("tests/test_lib_mock_base.py", TEST_LIB_MOCK_BASE)):

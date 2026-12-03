@@ -7,7 +7,8 @@ writing the same code again (RUNBOOK section 7.1).
         releases/v001/    a release: lib_*.py, tests/, CHANGES.md, REVIEW.md and MANIFEST.json (the SHA-256
                           of every file). A release is never changed once written.
         dev/              the toolsmith's working copy of the next release, while it is built and reviewed
-        attempts/cNNN/    a toolsmith's work that did not pass review, kept for the humans
+        attempts/cNNN/    a toolsmith's work that did not pass review, with its last REVIEW.md; the next
+                          library run may continue from it (Cycle.toolsmith)
 
 An implementation is pinned to the latest release when it starts. Before every test run and every review
 the orchestrator copies into the algorithm's directory (and into its own `reduction/`) exactly the library
@@ -345,9 +346,15 @@ def check(d: Path, base: str | None = None, timeout_s: int = 600) -> tuple[str, 
 
 
 # ------------------------------------------------------------------------------------------------ building a release
-def prepare_dev(base: str | None) -> None:
-    """A fresh working copy: the modules and tests of the latest release, and an empty CHANGES.md."""
+def prepare_dev(base: str | None, attempt: Path | None = None) -> None:
+    """A fresh working copy: the modules and tests of the latest release, and an empty CHANGES.md. Or, to
+    continue a version that an earlier run set aside, a copy of that attempt (with its CHANGES.md and
+    REVIEW.md); the attempt itself is left as it is."""
     shutil.rmtree(DEV, ignore_errors=True)
+    if attempt is not None:
+        shutil.copytree(attempt, DEV, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        (DEV / "tests").mkdir(exist_ok=True)
+        return
     (DEV / "tests").mkdir(parents=True)
     if base:
         src = RELEASES / base
@@ -419,7 +426,8 @@ def release(cycle: int, base: str | None, review_md: str, considered: list[str])
 
 
 def keep_attempt(cycle: int, review_md: str) -> Path:
-    """Move a rejected working copy out of the way, for the humans."""
+    """Move a working copy that did not pass review out of the way, with its last review. The humans can
+    read it, and the next library run may continue from it (Cycle.toolsmith). -> its directory."""
     ATTEMPTS.mkdir(parents=True, exist_ok=True)
     dest = ATTEMPTS / f"c{cycle:03d}"
     k = 2

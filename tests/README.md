@@ -19,7 +19,8 @@ and exits with a non-zero status if any check failed; `run_all.sh` prints one li
 | `swarm/test_codelib.py` | `swarm/codelib.py`, the code library: its checks, releases, copying modules into algorithms, catalog | 0.5 min |
 | `swarm/test_budget_stop.py` | the spending caps, an account without credit, Batches API records and their resumption (also when the requests changed in between) | 1 min |
 | `swarm/test_phases.py` | how phases record their work so that a stop anywhere resumes correctly: human `PRIORITY` requests count as done only once they are proposals; proposals are saved before the next request; `SPEC.md` and `SELECTION.md`, which mark a step as done, are written after the registry and the state are saved | 1 min |
-| `swarm/test_implement.py` | the implementation and toolsmith phases with a fake model: resuming after a stop at every step, the optimisation threshold, reviews as one batch, pinning to a library release, the toolsmith's release, repair, rejection and resume paths | 1 min |
+| `swarm/test_implement.py` | the implementation and toolsmith phases with a fake model: resuming after a stop at every step, the optimisation threshold, reviews as one batch, pinning to a library release, the toolsmith's release, repair, rejection and resume paths, and continuing a version that was set aside (once, not after a rejection, also from a run logged in the old format) | 1 min |
+| `swarm/test_reports.py` | what the operators read: `costs` counts one library run as one unit and lists each run; the digest counts the tickets of the baselines and canaries apart from the swarm's algorithms | 0.5 min |
 | `swarm/mock_cycles.sh` | two whole cycles with canned replies in a scratch clone: every phase, real audits and self-tests; cycle 2 imports the library release made by cycle 1 | 7 min |
 | `swarm/mock_resume.sh` | one whole cycle killed (`kill -9`) during the implementations and run again | 4 min |
 

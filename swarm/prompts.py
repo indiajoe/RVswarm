@@ -684,6 +684,20 @@ def toolsmith_fix_prompt(verdict: dict, resumed: bool = False) -> str:
             "`run_library_tests` that everything passes, then reply with a three-line summary.")
 
 
+def toolsmith_attempt_prompt(review: str, cycle: int, resumed: bool = False) -> str:
+    """The first repair round of a version that an earlier library run set aside (Cycle.toolsmith)."""
+    again = ("An earlier session on these fixes was stopped before it finished, so some of them may already "
+             "be in the files: check the current code before changing it.\n\n") if resumed else ""
+    return ("You are the toolsmith of this swarm's code library (rules in `codelib/README.md`). `codelib/dev/` "
+            f"holds the next release as it was set aside at the end of cycle {cycle}, when it had not passed "
+            "review after the repair rounds allowed. You continue from it. Its last review, with the automatic "
+            "checks (also in `codelib/dev/REVIEW.md`):\n\n"
+            f"<review>\n{review}\n</review>\n\n" + again +
+            "Fix each issue the review raises in `codelib/dev/` (or, if a reviewer is mistaken, explain why in "
+            "`CHANGES.md`). Removing a new function that cannot be made right is a valid fix. Confirm with "
+            "`run_library_tests` that everything passes, then reply with a three-line summary.")
+
+
 CODELIB_REVIEW_SCHEMA = {
     "type": "object",
     "properties": {
