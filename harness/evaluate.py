@@ -102,12 +102,45 @@ def stage_hours(res: dict, cfg: dict, stage: str) -> float:
     return float(min(res["hours"] * r["time_factor"][stage], r["max_hours"][stage]))
 
 
+def sealed_split(day, pcfg: dict):
+    """Which observing days are SEALED (scored only in `sealed` runs); the others are development data.
+    The calendar is cut into blocks of `sealed_block_days` days, the first starting at a random offset
+    before the first observing day; blocks are taken in a random order (seed `sealed_seed`) until they
+    hold the share of the observing days closest to `sealed_fraction`, leaving at least one day for
+    development. So the sealed days come in whole blocks spread over the whole time span: long-period
+    planets are scored over all of it, and most sealed days are weeks away from the nearest development
+    day (the solar activity of nearby days is correlated). Nothing is dropped.
+    -> (observing days, sealed mask over them, [(start, end)] of the sealed blocks in day numbers)."""
+    days = np.unique(day)
+    if days.size < 2 or pcfg["sealed_fraction"] <= 0:
+        return days, np.zeros(days.size, bool), []
+    rng = np.random.default_rng(int(pcfg["sealed_seed"]))
+    length = float(pcfg["sealed_block_days"])
+    start = float(days.min()) - rng.uniform(0, length)           # where the first block begins
+    block = np.floor((days - start) / length).astype(np.int64)
+    order = rng.permutation(np.unique(block))
+    held = np.cumsum([np.count_nonzero(block == b) for b in order])   # observing days in the first k blocks
+    miss = np.where(held < days.size, np.abs(held - pcfg["sealed_fraction"] * days.size), np.inf)
+    if not np.isfinite(miss).any():                              # one block holds every day
+        return days, np.zeros(days.size, bool), []
+    chosen = np.sort(order[: int(np.argmin(miss)) + 1])
+    return days, np.isin(block, chosen), [(start + b * length, start + (b + 1) * length) for b in chosen]
+
+
+def scored_span(be, index, score_days) -> float:
+    """Time span (days) of the observations that are scored. It caps the periods of the hidden planets
+    (injection.max_period_fraction_of_baseline), so that every planet goes through enough cycles where
+    it is measured: in a sealed run that is the span of the sealed days, not of all the data."""
+    t = be.time[index]
+    if score_days is not None:
+        t = t[np.isin(be.day[index], score_days)]
+    return float(t.max() - t.min()) if t.size else 0.0
+
+
 def partition(be, cfg: dict, stage: str):
     """-> (index into backend, days to score on or None)."""
-    days = np.unique(be.day)
-    n_sealed = int(round(cfg["partitions"]["sealed_fraction"] * days.size))
-    sealed_days = days[days.size - n_sealed:] if n_sealed else days[:0]
-    dev_days = days[: days.size - n_sealed]
+    days, sealed, _ = sealed_split(be.day, cfg["partitions"])
+    sealed_days, dev_days = days[sealed], days[~sealed]
     part = cfg["stages"][stage]["partition"] if stage in cfg["stages"] else "dev"
     if part == "all":
         use = days
@@ -355,9 +388,10 @@ def evaluate(alg_id: str, stage: str, alg_dir: Path | None = None, out_root: Pat
     tags = [None] + [f"{ep}|{stage}|{r}|{alg_id}|{meta['code_sha']}"
                      for r in range(1, n_runs)]
     plans = []
+    span = scored_span(be, index, score_days)
     for r, tag in enumerate(tags):
         planets = [] if tag is None else injection.draw_planets(
-            config.derive_seed("inj", tag), float(t.max() - t.min()), cfg["injection"])
+            config.derive_seed("inj", tag), span, cfg["injection"])
         plans.append({"planets": planets, "truth": injection.signal(planets, t, t0)})
     # The un-injected run goes first, alone, on all granted cores. The injected runs follow,
     # concurrently if the algorithm asked for that (then each of the two phases gets half

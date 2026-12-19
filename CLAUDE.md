@@ -42,7 +42,7 @@ This directory may hold a swarm that is running or paused (a trial).
 ## The scientists' rules
 
 - Algorithms may use only the information in the NEID L2 solar spectra files.
-- The harness does no data selection of its own: no S/N, airmass or quality cuts, no random draws. The scientists curate and stage the data sets themselves.
+- The harness does no data selection of its own: no S/N, airmass or quality cuts, no random draws. The scientists curate and stage the data sets themselves. The one draw they approved (2026-12-19) is the seeded choice of the sealed 60-day blocks (`partitions` in `config/harness.yaml`), which splits the data and drops nothing.
 - The swarm's agents have no say in how algorithms are run or scored.
 - Use and cite only published, ethically obtained sources; acknowledge them.
 - Python is the preferred language unless it is significantly slower.

@@ -287,13 +287,25 @@ def check_store(R: Report, cfg: dict, files: list[Path] | None) -> bool:
     if missing:
         R("FAIL", "store", f"{len(missing)} files of the store are not in {l2} (for example {missing[0]})")
         return False
-    days = np.unique(z["day"])
-    n_sealed = int(round(cfg["partitions"]["sealed_fraction"] * days.size))
-    sealed = np.isin(z["day"], days[days.size - n_sealed:]) if n_sealed else np.zeros(z["day"].size, bool)
+    from . import evaluate
+    p = cfg["partitions"]
+    days, sealed_d, blocks = evaluate.sealed_split(z["day"], p)
+    sealed = np.isin(z["day"], days[sealed_d])
     R("OK", "store", f"{store}: {m['n_obs']} observations on {m['n_days']} observing days; development data "
-                     f"(screen and full stages) {int((~sealed).sum())} observations, sealed "
-                     f"{int(sealed.sum())} (the last {cfg['partitions']['sealed_fraction']:.0%} of the days)")
+                     f"(screen and full stages) {int((~sealed).sum())} observations on {int((~sealed_d).sum())} "
+                     f"days, sealed {int(sealed.sum())} on {int(sealed_d.sum())} days")
+    R("OK", "store", f"sealed: {len(blocks)} blocks of {p['sealed_block_days']} days drawn with seed "
+                     f"{p['sealed_seed']} (partitions in config/harness.yaml): "
+                     + ", ".join(f"{_date(np.ceil(a))} to {_date(np.ceil(b) - 1)}" for a, b in blocks))
     return True
+
+
+def _date(day: float) -> str:
+    """A day number of the store (JD rolled over at 12 UT) as a calendar date; other numbers as they are."""
+    import datetime
+    if day < 2_400_000:
+        return f"{day:.0f}"
+    return str((datetime.datetime(1970, 1, 1) + datetime.timedelta(days=day - 2440587.5)).date())
 
 
 def check_resources(R: Report, cfg: dict) -> None:

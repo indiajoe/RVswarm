@@ -181,7 +181,11 @@ calling Python directly, so that the swarm's data paths are always the ones in e
 
 The defaults are reasonable; the ones worth a conscious decision:
 
-* `partitions.sealed_fraction` (0.30): the last 30 % of observing days are sealed.
+* `partitions`: 30 % of the observing days are sealed, in random blocks of 60 days spread over
+  the whole time span (seed 24 for `DataSetT1`). With a new data set, look at the blocks that
+  `bin/check_cluster.sh` prints before any evaluation, and pick another seed if a year is
+  almost all sealed or not sealed at all. Changing it once results exist means evaluating
+  everything again (section 6.3).
 * `injection.bands_days`, `k_range_ms`: one hidden planet per band, 8-25 cm/s.
 * `gates.transfer_range` ([0.8, 1.2]) and `target_rms_ms` (0.20).
 * `precheck` (screen stage, ratio 0.95): no planet injection for an algorithm that does
@@ -382,8 +386,8 @@ Settings that follow from this in `config/harness.yaml`:
   detectable at 5 sigma for that RMS and number of epochs, `5 * rms * sqrt(2/N)`
   (a white-noise estimate; red residuals make the real figure larger).
 * `partitions.screen_days: 100000` -- the screen stage uses all development data
-  (1 injection run); `full` repeats it with 2 injection runs. The last 30 % of epochs
-  in time stay sealed.
+  (1 injection run); `full` repeats it with 2 injection runs. The sealed days (30 %, in
+  random 60-day blocks over the whole time span) are left out of both.
 
 The averaged files must look like NEID L2 files to the ingest: named `neidL2_*.fits`
 with a timestamp, the same extensions (`SCIFLUX`, `SCIVAR`, `SCIWAVE`, `SCIBLAZE`,
@@ -475,7 +479,7 @@ It prints one line per finding (OK, WARN or FAIL) and checks:
 * **data**: the swarm's L2 directory: how many `neidL2_*.fits` files, their dates, and that
   none is a link leading out of the directory (the ingest and the container cannot use those).
 * **store**: it holds exactly those files; how many observations are development data
-  (screen and full stages) and how many are sealed.
+  (screen and full stages) and how many are sealed, and the dates of the sealed blocks.
 * **resources**: the caps per evaluation, and the evaluations waiting to be submitted.
 * **container**: it starts one process exactly as an evaluation starts an algorithm
   (`harness/evaluate.py`, inside `RVSWARM_SANDBOX_CMD`), with a second run's directory beside
@@ -506,7 +510,9 @@ tests/selftest.sh          # (tests/run_all.sh runs it together with the orchest
 bin/swarm.sh init         # copies baselines/ into workspace/, writes tickets
 
 # 3. On a login node of the cluster, in the repository
-bin/pull_sandbox_image.sh                    # the container image, once (section 10.3)
+# the container image, once, on a compute node (a login node kills it: section 10.3)
+srun --account=sqm107_b --partition=sla-prio --cpus-per-task=4 --mem=16G --time=00:30:00 \
+     --pty bin/pull_sandbox_image.sh
 bin/submit_ingest.sh 10                      # the store (section 4); wait for its two jobs
 bin/check_cluster.sh                         # until nothing fails (section 4.2)
 tmux new -s evals
@@ -786,6 +792,30 @@ of Roar's basic nodes, and on those SLURM charges a job for whichever is larger,
 its memory in 4 GB units; hence the 80 GB. Jobs beyond what the allocation runs at once wait
 in the queue. Logs: `state/slurm_logs/<alg>__<stage>_<jobid>.log`; with the
 mail setting of section 3.2 you get a mail for each job that fails.
+
+**Changing the sealed split.** `partitions` in `config/harness.yaml` decides which days are
+sealed and which are development data. After a change, the results already there were computed
+on other development days, and a sealed run may have scored days that are now development
+data. So, before the swarm's agents read those results (the next cycle's post-mortems), move
+them where only humans look and evaluate everything again. With nothing queued or running
+(`bin/watch_evals.sh` has stopped), on the login node, in the repository:
+
+```bash
+A=state/archive/split_$(date +%F)                # state/ is out of the agents' reach
+mkdir -p "$A/state"
+mv workspace/results "$A/results"
+mv state/eval_done state/sealed_log.jsonl state/success.json state/sealed_diagnostics \
+   state/algorithm_outputs "$A/state/"
+mkdir -p workspace/results
+for a in $(ls "$A/results"); do                   # every algorithm that had a result, screen first
+  [ -f "workspace/algorithms/$a/algorithm.py" ] && bin/py.sh -m harness.promote enqueue --alg "$a"
+done
+bin/check_cluster.sh                               # its store lines show the new sealed blocks
+bin/watch_evals.sh                                 # in tmux, as in section 5
+```
+
+Moving `state/sealed_log.jsonl` also gives back the month's sealed runs, which scored the old
+sealed days.
 
 ### 6.4 The first cycle is different
 
@@ -1104,7 +1134,12 @@ protections, roughly in order of importance:
    in time or frequency cannot avoid them.
 4. **Fixed binning and weights.** Daily bins and pipeline photon weights; the
    algorithm's own error bars are never used. At most 5 % of outputs may be missing.
-5. **Sealed data.** The last 30 % of days are scored only in `sealed` runs: at most 12
+5. **Sealed data.** 30 % of the days, in random blocks of 60 days (about two solar
+   rotations) spread over the whole time span, are scored only in `sealed` runs. Blocks,
+   not single days: activity on neighbouring days is correlated, so a sealed day next to a
+   development day would not really be unseen. Spread over all years, so that planets of
+   up to 400 days are scored over several cycles and every activity level is in both
+   parts. Planet periods are capped by the span of the days scored. At most 12
    per month, 4 per family, chosen by a numerical rule. Sealed reports contain
    harness-computed numbers only -- no algorithm logs or diagnostics. Success requires
    passing on sealed data.
@@ -1210,7 +1245,9 @@ data (read-only), the Python environment, a GPU if requested -- and nothing else
 **The image.** Roar cannot build container images (that needs root), but it can pull them.
 `bin/pull_sandbox_image.sh` pulls the official Docker image `gcc:13.5.0-bookworm` (Debian 12
 with GCC 13.5 for C, C++ and Fortran, which algorithms may compile: interface section 5a) to
-`/storage/work/$USER/rvswarm_images/gcc_13.5.0-bookworm.sif`. Nothing is installed in it: the
+`/storage/work/$USER/rvswarm_images/gcc_13.5.0-bookworm.sif`. Run it on a compute node with
+`srun`, as in section 5: packing the image into one file takes more memory than a login node
+allows a user, and there `mksquashfs` is killed (`exit status 137`). Nothing is installed in the image: the
 swarm's conda environment is mounted into the container read-only at its own path, so the
 packages are those of `requirements-cluster.txt` installed there, and its Python runs on the
 image's system libraries (glibc 2.36, newer than Roar's: the direction that works). Libraries
@@ -1499,6 +1536,7 @@ What to do with these numbers:
 | many `implementation_failed` | read `workspace/algorithms/<id>/REVIEW.md`; specs may be too ambitious for the turn limit -- raise `implement_max_turns` |
 | algorithm needs a package | add to `audit.allowed_imports`, install on the cluster and orchestrator, document in `ALGORITHM_INTERFACE.md` |
 | `Refusing to submit: no container` or `the container image ... is missing`; result `status: no_sandbox` | pull the image (`bin/pull_sandbox_image.sh`, section 10.3), or knowingly set `RVSWARM_ALLOW_UNSANDBOXED=1`. A `no_sandbox` result does not count: re-queue with `bin/py.sh -m harness.promote enqueue --alg <id>` |
+| `bin/pull_sandbox_image.sh`: `mksquashfs command failed: exit status 137` | killed for using too much memory on a login node: run it on a compute node with `srun` (section 5, step 3). The layers it downloaded stay in the cache, so the second attempt does not download them again |
 | `Refusing to submit: bin/check_cluster.sh has not passed` | run `bin/check_cluster.sh` and fix what it reports. It is needed again after a new image, a new store or a change to the container command (section 4.2) |
 | `Refusing to submit: N of the M spectra of the store are missing` | the data directory lost files (Roar's scratch purges files unread for 30 days): copy them back from your other copy (section 4.0) |
 | `bin/check_cluster.sh`: `the process did not start or did not finish` | the line quotes apptainer's message. About the network: set `RVSWARM_SANDBOX_NET=""` in `config/local.env`. About a bind path: the conda environment, the store or the data directory is missing on this host |
@@ -1601,6 +1639,16 @@ Tested here:
   the transfer fit needs at least 25 epochs, so no planet transfer was measured. A 50 m/s
   shift moved the pipeline RVs, per-order RVs, CCF velocity grid and wavelength scale of
   these files by exactly 50 m/s.
+* The sealed split of 2026-12-19 (`tests/selftest.sh`): whole 60-day blocks holding about 30 %
+  of the days, the same for the same seed, spread over the time span; the screen and full stages
+  see no sealed day; planet periods capped by the span of the days scored. On `DataSetT1`'s
+  336 observing days, read-only, with seed 24: 100 sealed days in 8 blocks spanning 1776 of
+  the 1832 days, a median of 24 days from the nearest development day, 18-45 % of each year
+  from 2021 to 2025 sealed (seed 1 had sealed all of 2024). `tests/cluster_check.sh` now also
+  checks that everything run in its scratch clone writes there: run through
+  `tests/run_all.sh`, its evaluation job had written into the real `workspace/results` (an
+  empty `no_such_alg`), and its pre-flight check could have removed the real
+  `state/cluster_check.ok`.
 
 Not tested here, because this container has no API key, no `sbatch`, no apptainer and no
 complete data set:

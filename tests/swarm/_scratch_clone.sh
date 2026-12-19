@@ -18,6 +18,10 @@ scratch_clone() {
   ) || return 1
   [ -e "$SRC/.venv" ] && ln -s "$SRC/.venv" "$T/.venv"
   unset ANTHROPIC_API_KEY
+  # the clone is the root of everything run in it, also of what the caller exported (tests/run_all.sh
+  # exports the real repository's RVSWARM_ROOT); nothing is written to the real swarm's directories
+  unset RVSWARM_STATE_DIR RVSWARM_REDUCTION_CACHE RVSWARM_SCRATCH
+  export RVSWARM_ROOT="$T"
   export RVSWARM_MOCK_LLM=1 RVSWARM_SWARM_OVERLAY=tests/swarm/small_swarm.yaml
   cd "$T" || return 1
 }

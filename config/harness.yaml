@@ -33,9 +33,22 @@ data:
   toy_store_dir: data_store/toy
 
 partitions:
-  # The last `sealed_fraction` of observing days (in time) is SEALED: it is only
-  # scored in `sealed` stage runs, which are rationed (see promotion).
+  # SEALED days are scored only in `sealed` stage runs, which are rationed (see promotion); the
+  # screen and full stages see only the other days, the development data. The calendar is cut
+  # into blocks of `sealed_block_days` days (starting at a random offset), and blocks are drawn at
+  # random with `sealed_seed` until they hold the share of observing days closest to
+  # `sealed_fraction`. Blocks of about two solar rotations, spread over the whole time span:
+  # long-period planets are scored over all the years, both parts cover every activity level and
+  # season, and most sealed days are weeks from the nearest development day (activity on nearby
+  # days is correlated). The draw drops nothing; bin/check_cluster.sh prints the blocks.
+  # Changing any of the three changes the development data: archive the results and evaluate
+  # everything again (RUNBOOK section 6.3).
   sealed_fraction: 0.30
+  sealed_block_days: 60
+  # 24: the first seed from 2 up in which every year of DataSetT1 with at least 30 observing days
+  # has 10-50 % of its days sealed and the sealed days span at least 1500 days (seed 1 sealed all
+  # of 2024). Chosen from the observing days alone, before any result on this split.
+  sealed_seed: 24
   screen_days: 100000        # screen stage uses the first N calendar days of DEV. With a few hundred
                              # spectra the whole DEV set is cheap, so screen = all of DEV (1 injection)
 

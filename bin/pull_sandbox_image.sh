@@ -2,7 +2,10 @@
 # Fetch the container image in which algorithm code runs (RUNBOOK section 10.3): Debian with the
 # GCC compilers for C, C++ and Fortran, from the official Docker image `gcc`. Roar cannot build
 # images (that needs root) but can pull them. The swarm's Python environment is mounted into the
-# container read-only, so nothing is installed in the image. Run once, on a login node.
+# container read-only, so nothing is installed in the image. Run once, on a compute node: packing
+# the image takes more memory than a login node allows (mksquashfs is killed there, exit status 137):
+#   srun --account=sqm107_b --partition=sla-prio --cpus-per-task=4 --mem=16G --time=00:30:00 \
+#        --pty bin/pull_sandbox_image.sh
 #   bin/pull_sandbox_image.sh              -> /storage/work/$USER/rvswarm_images/gcc_13.5.0-bookworm.sif
 #   bin/pull_sandbox_image.sh FILE.sif     -> elsewhere; then set RVSWARM_SANDBOX_IMAGE=FILE.sif in config/local.env
 # If the pull runs out of space, point APPTAINER_TMPDIR at a larger directory (not on /scratch).

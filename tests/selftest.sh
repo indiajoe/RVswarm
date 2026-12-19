@@ -68,6 +68,49 @@ ok = (leak_lines and not any(re.search(r"\d", l.split("]", 1)[-1] if l.startswit
 sys.exit(0 if ok else 1)
 PYCHECK
 then echo "ok    algorithm_output_filter"; else echo "FAIL  algorithm_output_filter (see $OUT/leaky)"; fail=1; fi
+# the sealed days: whole calendar blocks spread over the time span, about the configured share of the
+# observing days, fixed by the seed; development stages never see them, the sealed stage scores only
+# them; and hidden planet periods are capped by the span of the scored days, not of all the data
+if "$PY" - <<'PYCHECK'
+import sys
+from types import SimpleNamespace
+import numpy as np
+from harness import config, evaluate
+cfg = config.load()
+P = {"sealed_fraction": 0.3, "sealed_block_days": 60, "sealed_seed": 1}
+day = np.sort(np.random.default_rng(7).choice(np.arange(2459200, 2461030), 340, replace=False))  # 5 years
+days, sealed, blocks = evaluate.sealed_split(day, P)
+inside = np.zeros(days.size, bool)
+for a, b in blocks:
+    inside |= (days >= a) & (days < b)
+s, d = days[sealed], days[~sealed]
+near = np.array([np.abs(d - x).min() for x in s])
+be = SimpleNamespace(day=np.repeat(day, 2), time=np.repeat(day, 2) + np.tile([0.3, 0.6], day.size))
+part = lambda p, stage: evaluate.partition(be, {**cfg, "partitions": {**cfg["partitions"], **p}}, stage)
+i_full, sd_full = part(P, "full")
+i_seal, sd_seal = part(P, "sealed")
+i_one, sd_one = part({**P, "sealed_fraction": 0.03}, "sealed")       # a single sealed block
+checks = {
+    "about 30 % of the days are sealed": abs(sealed.mean() - 0.3) < 0.04,
+    "whole 60-day blocks without overlap": (all(abs(b - a - 60) < 1e-9 for a, b in blocks)
+        and all(b1 <= a2 for (_, b1), (a2, _) in zip(blocks, blocks[1:])) and np.array_equal(inside, sealed)),
+    "spread over the time span": s.max() - s.min() > 0.6 * (days.max() - days.min()),
+    "most sealed days far from development days": np.mean(near > 5) > 0.7,
+    "the same seed gives the same split": np.array_equal(evaluate.sealed_split(day, P)[1], sealed),
+    "another seed gives another split": not np.array_equal(evaluate.sealed_split(day, {**P, "sealed_seed": 2})[1], sealed),
+    "screen and full see only development days": (sd_full is None and set(be.day[i_full]) == set(d)
+                                                   and i_full.size == 2 * d.size),
+    "sealed stage: all days, scored on the sealed ones": i_seal.size == be.day.size and np.array_equal(sd_seal, s),
+    "planet periods capped by the span of the scored days": (evaluate.scored_span(be, i_one, sd_one) < 60
+                                                             < evaluate.scored_span(be, i_one, None)),
+    "the configured split works": 0 < evaluate.sealed_split(day, cfg["partitions"])[1].mean() < 1,
+}
+bad = [k for k, v in checks.items() if not v]
+for k in bad:
+    print(f"  failed: {k}")
+sys.exit(1 if bad else 0)
+PYCHECK
+then echo "ok    sealed_blocks_and_period_cap"; else echo "FAIL  sealed_blocks_and_period_cap"; fail=1; fi
 # residual diagnostics: every file in harness/residual_diagnostics/ runs and respects the limits
 if "$PY" -m harness.residual_diagnostics check > "$OUT/residual_diagnostics.txt" 2>&1; then
   echo "ok    residual_diagnostics"; else echo "FAIL  residual_diagnostics (see: bin/py.sh -m harness.residual_diagnostics check)"; fail=1; fi

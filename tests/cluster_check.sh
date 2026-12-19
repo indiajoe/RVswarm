@@ -6,6 +6,9 @@
 set -u
 source "$(dirname "$0")/swarm/_scratch_clone.sh"
 scratch_clone cluster || exit 1
+# tests/run_all.sh exports the real repository as RVSWARM_ROOT; the evaluation job and the harness
+# would follow it and write into the real swarm (they did: an empty workspace/results/no_such_alg)
+check "the scratch clone is the root of everything run in it (RVSWARM_ROOT)" $([ "${RVSWARM_ROOT:-}" = "$T" ]; echo $?)
 unset RVSWARM_MOCK_LLM RVSWARM_SWARM_OVERLAY RVSWARM_SANDBOX_CMD RVSWARM_SANDBOX_IMAGE RVSWARM_SANDBOX_NET \
       RVSWARM_ALLOW_UNSANDBOXED NEID_DATA_DIR RVSWARM_STORE CUDA_VISIBLE_DEVICES RVSWARM_NAME \
       RVSWARM_SBATCH_ACCOUNT RVSWARM_SBATCH_PARTITION RVSWARM_SBATCH_EXTRA
@@ -102,5 +105,6 @@ unset RVSWARM_SANDBOX_CMD NEID_DATA_DIR RVSWARM_STORE
 RVSWARM_ALLOW_UNSANDBOXED=1 SLURM_JOB_ID=77 bash bin/eval_job.sbatch no_such_alg screen state/eval_submitted/none.json \
   > /dev/null 2>&1
 rc=$?
-check "a harness failure fails the job; its working directory is removed" $([ $rc != 0 ] && [ ! -e state/scratch/job_77 ]; echo $?)
+check "a harness failure fails the job; it ran in this clone and its working directory is removed" \
+  $([ $rc != 0 ] && [ -d workspace/results/no_such_alg ] && [ -d state/scratch ] && [ ! -e state/scratch/job_77 ]; echo $?)
 finish
