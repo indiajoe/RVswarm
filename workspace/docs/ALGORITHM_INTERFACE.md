@@ -22,8 +22,9 @@ An algorithm lives in `workspace/algorithms/<alg_id>/`:
 name: short human-readable name
 family: F03                 # registry family id
 resources:
-  cpus: 8                   # <= 32
-  mem_gb: 64                # <= 256
+  cpus: 8                   # <= 20
+  mem_gb: 32                # <= 80. The cluster's nodes have 4 GB per CPU; more memory than
+                            # that is charged as if more CPUs were reserved
   gpus: 0                   # 0 or 1
   hours: 4                  # wall time for all runs of a SCREEN evaluation (development data,
                             # 2 runs). Later stages automatically get 2x (full) and 3x (sealed),

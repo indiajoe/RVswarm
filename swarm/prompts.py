@@ -86,7 +86,7 @@ family_hint: <one phrase naming the kind of approach>
 parents: []            # ids of earlier algorithms this builds on, if any
 uses: [ccf]            # any of: spectra, ccf, order_rv, indices, telemetry, time
 reduction: none        # none | new | reuse <algorithm id>   -- see section 3a
-resources: {cpus: 8, mem_gb: 64, gpus: 0, hours: 4}
+resources: {cpus: 8, mem_gb: 32, gpus: 0, hours: 4}
 language: python       # python is preferred; add c / cpp / fortran / julia only for a core that is
                        # significantly too slow in NumPy / Numba / JAX / PyTorch
 requires: []           # import names of packages, or languages, beyond those listed in ALGORITHM_INTERFACE.md

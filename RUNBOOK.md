@@ -66,14 +66,17 @@ a result directory (`workspace/results/<id>/<stage>_NN/`).
 |---|---|---|
 | `config/harness.yaml` | data paths, partitions, injection, gates, promotion, resource caps | you |
 | `config/swarm.yaml` | models, agent roster, cycle shape, budget | you |
-| `config/cluster.env` | data path on compute nodes, Python, SLURM account/partitions | you |
-| `harness/` | ingest, data API, injection, audit, runner, scoring, promotion | fixed code |
+| `config/cluster.env` | Python, SLURM account/partitions, the container for algorithm code | you |
+| `harness/` | ingest, data API, injection, audit, runner, scoring, promotion; `cluster_check.py`, the pre-flight check | fixed code |
 | `harness/residual_diagnostics/` | the residual diagnostics printed in every development-data report, one file each (section 9) | **you** |
-| `bin/submit_eval.sh` | the dumb bash script that submits evaluation jobs | fixed code |
+| `bin/submit_eval.sh` | the dumb bash script that submits evaluation jobs (`bin/eval_job.sbatch` is one job) | fixed code |
+| `bin/watch_evals.sh` | runs `submit_eval.sh` every 15 minutes until every stage is done (section 6.3) | fixed code |
+| `bin/check_cluster.sh` | checks the set-up on the cluster before anything is submitted (section 4.2) | fixed code |
+| `bin/pull_sandbox_image.sh` | fetches the container image for algorithm code (section 10.3) | fixed code |
 | `bin/submit_ingest.sh` | builds the compact data store with a SLURM array | fixed code |
 | `bin/swarm.sh`, `bin/py.sh` | run the orchestrator / any project Python command with this swarm's environment loaded | fixed code |
 | `bin/new_swarm.sh` | creates one independent swarm (section 3.5) | fixed code |
-| `config/local.env` | this swarm's name and data directories (not in git) | `bin/new_swarm.sh`, you |
+| `config/local.env` | this swarm's name, data directory and store, mail settings (not in git) | `bin/new_swarm.sh`, you |
 | `config/local_swarm.yaml` | this swarm's own settings: its panel after a move, its scope, its pace (not in git; overrides `swarm.yaml`) | `bin/swarm.sh move`, you |
 | `config/trial.yaml`, `config/trial2.yaml` | overlays for the short capped trial runs (section 6.0) | you |
 | `trials/<name>/` | finished trials kept read-only: copies of `workspace/` and `state/`, the configuration, the cost report (section 6.0; not in git) | `bin/swarm.sh archive` |
@@ -118,31 +121,41 @@ The implementers' toy self-test runs on the orchestrator host, so algorithms tha
 import `torch`, `sklearn`, ... need those packages there too. The simplest setup is
 one shared environment from `requirements-cluster.txt` plus `anthropic`.
 
-### 3.2 `config/cluster.env`
+### 3.2 `config/cluster.env` and `config/local.env`
 
-The file is pre-filled for Penn State Roar: data in
-`/storage/home/jpn23/scratch/Pmode_averaged_solar_datav1.5ForAgents`, the conda
-environment `/storage/home/jpn23/work/pyENV4RVSWARM`, account `sqm107_b`, partition
-`sla-prio`, and `--get-user-env --open-mode=append` on every job. The data path and
-the environment are used only where they exist, so the same file works in the
-development container. Not verified on Roar: the GPU partition, and the container
-wrapper. Check or edit:
+`config/cluster.env` holds what every swarm shares. It is pre-filled for Penn State Roar,
+following the job scripts used there: the conda environment
+`/storage/home/jpn23/work/pyENV4RVSWARM`, account `sqm107_b`, partition `sla-prio`,
+`--get-user-env --open-mode=append` on every job, and the container image
+`/storage/work/jpn23/rvswarm_images/gcc_13.5.0-bookworm.sif` (section 10.3). The
+environment and the image are used only where they exist, so the same file works in the
+development container. Not verified on Roar: the GPU partition and flag.
 
-* `NEID_DATA_DIR` -- the full vetted L2 directory **as compute nodes see it**
-  (searched recursively for `neidL2_*.fits`).
-* `RVSWARM_STORE` -- where the compact store goes (about 0.15 GB per observing day).
+`config/local.env` (not in git, read first) holds what belongs to one swarm. For the swarm in
+this directory:
+
+* `NEID_DATA_DIR` -- its curated L2 directory **as compute nodes see it** (searched
+  recursively for `neidL2_*.fits`): `/storage/home/jpn23/scratch/RVswarm/DataSetT1`, used
+  where it is visible. In the development container it is not, and the sample files are used.
+* `RVSWARM_STORE` -- its compact store, `data_store/DataSetT1`.
+* `RVSWARM_SBATCH_EXTRA` -- adds `--mail-type=FAIL --mail-user=$USER@psu.edu`, as in your
+  job scripts: a mail when an evaluation job fails (time limit, memory, node failure). An
+  algorithm that fails its evaluation is a result, not a failed job.
+
+Other settings, in either file:
+
 * `RVSWARM_PYTHON` -- the cluster Python (or add `module load` / `conda activate` lines).
-* `RVSWARM_SCRATCH` -- scratch space for algorithm caches during a job.
+* `RVSWARM_SCRATCH` -- where jobs put the private directories of the runs (default `state/scratch`).
 * `RVSWARM_SBATCH_ACCOUNT`, `RVSWARM_SBATCH_PARTITION`, `RVSWARM_SBATCH_GPU_PARTITION`,
   `RVSWARM_SBATCH_GPU_FLAG` -- for your allocation.
-* `RVSWARM_SANDBOX_CMD` -- the container wrapper for algorithm code. **Evaluations on real
-  data refuse to run until this is set** (or until you set `RVSWARM_ALLOW_UNSANDBOXED=1`
-  to accept the risk for first checks). See section 10.
+* `RVSWARM_SANDBOX_IMAGE` -- the container image, from which the container command
+  `RVSWARM_SANDBOX_CMD` is built (section 10.3). **Evaluations on real data refuse to run
+  without a container** (or until you set `RVSWARM_ALLOW_UNSANDBOXED=1` to accept the risk
+  for first checks).
 
-The repository path may differ between hosts (for example `/workspace/rvswarm` in
-the container and `/work/.../rvswarm` on the cluster): every script locates the
-repository from its own position, and the store keeps file paths relative to
-`NEID_DATA_DIR`.
+The repository path differs between hosts (`/workspace/rvswarm` in the development
+container, `.../containers/WorkingDirectory/rvswarm` on Roar): every script locates the
+repository from its own position, and the store keeps file paths relative to `NEID_DATA_DIR`.
 
 ### 3.3 API key
 
@@ -204,9 +217,10 @@ Then, **inside each swarm directory**, do sections 4 to 6 exactly as written:
 
 ```bash
 cd ../rvswarm_A
-bin/submit_ingest.sh --local          # build this swarm's data store (section 4)
+bin/submit_ingest.sh 10               # build this swarm's data store (section 4)
 bin/swarm.sh init                     # queue baselines and canaries
-bin/submit_eval.sh                    # evaluate them; check section 5
+bin/check_cluster.sh                  # data, store and container (section 4.2)
+bin/watch_evals.sh                    # evaluate them through the stages; check section 5
 bin/py.sh -m harness.ingest toy        # store of this swarm's test frames
 tmux new -s swarmA
 bin/swarm.sh loop 2>&1 | tee -a state/swarm.log
@@ -343,23 +357,24 @@ spectra are read lazily from the original files when an algorithm asks for them.
 # (a) local check with the sample files (16 files -> seconds)
 bin/py.sh -m harness.ingest sample
 
-# (b) the full data set, on the cluster
-bin/submit_ingest.sh 200        # 200 array tasks, then a dependent "finalize" job
-#     or, for a small data set / interactive node:
+# (b) the swarm's curated set, on a login node of the cluster
+bin/submit_ingest.sh 10         # 10 array tasks, then a dependent "finalize" job (500 files: minutes)
+#     or, on an interactive node:
 bin/submit_ingest.sh --local
 ```
 
 Ingest is restartable (finished days are skipped). When it is done,
 `$RVSWARM_STORE/manifest.json` lists the number of observations and days. Budget
-roughly 0.3 s per file.
+roughly 0.3 s per file. To build it again from scratch (other files), delete the store
+directory first.
 
 ### 4.0 The curated data set (current setup)
 
 The harness is configured for a curated set that you stage yourself: about 500
-20-minute averaged L2 spectra (16 frames each, `NCOMBINE` = 16) spread over five years
-(photon noise near 6 cm/s), later perhaps 1000-2000. Point `NEID_DATA_DIR` at that directory and run
-the ingest; every algorithm is then tested on exactly those files. Settings that
-follow from this in `config/harness.yaml`:
+averaged L2 spectra (16 frames each, 21.6 minutes; `NCOMBINE` = 16, a few with fewer) spread
+over five years (photon noise near 6 cm/s), later perhaps 1000-2000. Point `NEID_DATA_DIR` at
+that directory and run the ingest; every algorithm is then tested on exactly those files.
+Settings that follow from this in `config/harness.yaml`:
 
 * `data.draw.mode: none` -- the harness selects nothing itself.
 * `data.min_obs_per_day: 1` -- each spectrum is one epoch; the score is the RMS over epochs.
@@ -378,6 +393,22 @@ with a timestamp, the same extensions (`SCIFLUX`, `SCIVAR`, `SCIWAVE`, `SCIBLAZE
 **The harness makes no selection of its own.** There are no S/N, airmass or data-quality
 cuts: every staged file is used exactly as curated. A file that cannot be read, or has no
 finite `CCFRVMOD`/`CCFJDMOD`/`DVRMSMOD`, stops the ingest with an error naming the file.
+
+**The first set, `DataSetT1`**, was staged on 2026-12-18 in
+`/storage/home/jpn23/scratch/RVswarm/DataSetT1` and is this swarm's (`config/local.env`). Ten
+of its files, copied into the development container, were read with the harness's own reader:
+every extension and keyword is there, `NCOMBINE` is 16 (14 in one file), the CCFs have 122
+orders x 804 velocities with RVs in 113 orders, all 34 activity indices and the telluric model
+are present, and the pipeline RV uncertainty is near 6 cm/s. A file is 126 MB, so the 500
+take about 63 GB.
+
+**Keep the files.** The store holds the CCFs, header values and activity indices; algorithms
+that use the full spectra read them from the L2 files at every evaluation, for the whole
+project. Roar's scratch deletes files that have not been read for 30 days, without backup,
+and its policy forbids touching files to prevent that. So keep a second copy of the set in
+work or group storage, and copy files back when they disappear. `bin/submit_eval.sh` refuses
+to submit while any spectrum of the store is missing, and names one, so a purge stops the
+evaluations instead of failing the algorithms.
 
 **Test frames on the orchestrator host.** The implementers' `run_tests` runs on the
 orchestrator host, which has little compute. Put about 5 hand-picked L2 frames in a
@@ -431,6 +462,38 @@ score is then the scatter of single exposures, not of daily means.
    result per algorithm and stage, so an algorithm that is not re-run still shows its
    old-draw score.
 
+### 4.2 Check the cluster set-up
+
+```bash
+bin/check_cluster.sh          # on a login node, in the repository; a minute or two
+```
+
+It prints one line per finding (OK, WARN or FAIL) and checks:
+
+* **python**: the Python that runs the harness.
+* **slurm**: `sbatch`, and the account and partitions the jobs go to.
+* **data**: the swarm's L2 directory: how many `neidL2_*.fits` files, their dates, and that
+  none is a link leading out of the directory (the ingest and the container cannot use those).
+* **store**: it holds exactly those files; how many observations are development data
+  (screen and full stages) and how many are sealed.
+* **resources**: the caps per evaluation, and the evaluations waiting to be submitted.
+* **container**: it starts one process exactly as an evaluation starts an algorithm
+  (`harness/evaluate.py`, inside `RVSWARM_SANDBOX_CMD`), with a second run's directory beside
+  it. The process must run its Python, import numpy, scipy and astropy, build and load C code
+  the way `ctx.native_library` does, and read the store and an L2 spectrum. It must NOT see
+  the rest of the repository (`secrets/`, `state/`, `workspace/`, `config/`), the directories
+  around it, your home, work and scratch directories, the other run's directory, or the job's
+  environment. Packages of `audit.allowed_imports` that do not import, and native languages
+  of `audit.native.languages` that do not build, are warnings, unless an algorithm already
+  uses the language. A reachable network is a warning.
+
+When nothing failed, it records the set-up in `state/cluster_check.ok` (the container command
+and image, the data directory, the store). `bin/submit_eval.sh` submits nothing until the
+present set-up is one that passed, so after a new image, a new store or a change to the
+container command, run the check again. The check runs where you start it. To see a
+compute node's view as well, run it there once:
+`srun --account=sqm107_b --partition=sla-prio --time=00:20:00 --mem=8G bin/check_cluster.sh`.
+
 ## 5. Validate the harness before any agent runs
 
 Do these in order. Do not start the swarm until all four look right.
@@ -439,15 +502,26 @@ Do these in order. Do not start the swarm until all four look right.
 # 1. Toy self-test: honest methods pass, three cheaters and forbidden code are caught
 tests/selftest.sh          # (tests/run_all.sh runs it together with the orchestrator's tests)
 
-# 2. Queue the reference algorithms and canaries on the REAL data
+# 2. Queue the reference algorithms and canaries (on the orchestrator host; once per swarm)
 bin/swarm.sh init         # copies baselines/ into workspace/, writes tickets
-bin/submit_eval.sh                           # on a node with sbatch
-#    ... wait for the jobs; run bin/submit_eval.sh again to promote screen -> full -> sealed
 
-# 3. Inspect
+# 3. On a login node of the cluster, in the repository
+bin/pull_sandbox_image.sh                    # the container image, once (section 10.3)
+bin/submit_ingest.sh 10                      # the store (section 4); wait for its two jobs
+bin/check_cluster.sh                         # until nothing fails (section 4.2)
+tmux new -s evals
+bin/watch_evals.sh                           # submits, waits, promotes screen -> full -> sealed
+
+# 4. Inspect
 bin/py.sh -m harness.promote leaderboard
 less workspace/results/baseline_pipeline/screen_01/report.md
 ```
+
+`watch_evals.sh` submits every queued evaluation, then every 15 minutes promotes what has
+finished and submits the next stages, until nothing is queued or running; then it prints the
+leaderboard (section 6.3). The tickets queued at that point include those of any algorithms
+already implemented (in the trial swarm: cycle 1's five), so they are evaluated in the same
+round.
 
 What to check on the real data:
 
@@ -600,6 +674,10 @@ import it. The library run at the end of cycle 2 then builds `v002` from cycle 2
 implementations. If they do not pass it, cycle 2 runs without a library, and its library run
 starts afresh from all ten implementations.
 
+If the cluster has evaluated cycle 1's algorithms before trial 3 (section 5), cycle 2 also
+starts with their post-mortems (one per algorithm, assumed about 1 USD each, not yet measured)
+and a seminar (a few USD), which the trial then measures too.
+
 ```bash
 export RVSWARM_SWARM_OVERLAY=config/trial3.yaml     # inside the tmux session, as before
 bin/swarm.sh status          # must print cycle 2 and limits of 200 / 420 / 420
@@ -673,10 +751,20 @@ bin/swarm.sh status
 ### 6.3 Evaluation jobs
 
 Implemented algorithms become tickets in `state/eval_queue/`. They reach the data
-only when `bin/submit_eval.sh` runs on a host with `sbatch`. Two ways:
+only when `bin/submit_eval.sh` runs on a host with `sbatch`: a login node of the cluster,
+in the repository (the development container has no `sbatch`). Each run first applies the
+promotion rules to finished results (screen → full → sealed), then submits everything
+queued, one SLURM job per ticket (`bin/eval_job.sbatch`). It refuses to submit until
+`bin/check_cluster.sh` has passed with the present set-up (section 4.2), and while a
+spectrum of the store is missing (section 4.0).
+
+Every stage needs another run of it. Three ways:
 
 ```bash
-# cron on a login node, every 30 minutes
+# in tmux on a login node: every 15 minutes until nothing is queued or running
+bin/watch_evals.sh
+
+# cron on a login node, every 30 minutes, if your site allows cron there
 */30 * * * * /path/to/rvswarm/bin/submit_eval.sh >> /path/to/rvswarm/state/submit.log 2>&1
 ```
 
@@ -690,8 +778,14 @@ cycle:
 
 and the loop calls it after each cycle and at every poll while it waits.
 
-Each run of `submit_eval.sh` first applies the promotion rules to finished results
-(screen → full → sealed), then submits everything queued.
+**Resources.** A ticket asks SLURM for the algorithm's own request in `algorithm.yaml` (set
+from the performance engineer's recommendation), clipped to the caps in `config/harness.yaml`
+`resources`: at most 20 CPUs, 80 GB, one GPU and 8 / 16 / 24 hours (screen / full / sealed)
+per evaluation. Your Roar job scripts ask for 4 GB per core (`--mem-per-cpu=4G`), the memory
+of Roar's basic nodes, and on those SLURM charges a job for whichever is larger, its cores or
+its memory in 4 GB units; hence the 80 GB. Jobs beyond what the allocation runs at once wait
+in the queue. Logs: `state/slurm_logs/<alg>__<stage>_<jobid>.log`; with the
+mail setting of section 3.2 you get a mail for each job that fails.
 
 ### 6.4 The first cycle is different
 
@@ -1049,8 +1143,8 @@ protections, roughly in order of importance:
   `cpu_utilisation` (CPU time used / cores reserved x wall time). Low utilisation across
   many algorithms means the requests are too large: lower `resources.default` or
   `resources.max_cpus` in `config/harness.yaml`.
-* Not changed, for you to decide: the defaults of 8 CPUs and 4 hours per algorithm, and
-  the caps (32 CPUs; 8 / 16 / 24 hours per stage).
+* The caps per evaluation (since 2026-12-18): 20 CPUs, 80 GB, one GPU; 8 / 16 / 24 hours per
+  stage. An `algorithm.yaml` without a request gets 8 CPUs, 32 GB and 4 hours.
 * Re-use of identical computations: section 10.2.
 
 ### 10.2 Re-using identical computations
@@ -1111,23 +1205,49 @@ The wrapper must give the algorithm process: the `harness/` package (read-only),
 code snapshot (read-only), its own run directory `$RVSWARM_RUN_WORK` (writable; one per
 process, never the directory above it), the store and the L2
 data (read-only), the Python environment, a GPU if requested -- and nothing else: no
-`secrets/`, no `state/`, no `workspace/`, no home directory, no network. The harness
-substitutes `$RVSWARM_HARNESS_DIR`, `$RVSWARM_RUN_SNAP` and `$RVSWARM_RUN_WORK` into the
-command. Template (untested on your cluster -- adapt, then confirm with section 5 that
-the baselines still run and that `ls` of the repository fails inside the container):
+`secrets/`, no `state/`, no `workspace/`, no home directory, no network.
+
+**The image.** Roar cannot build container images (that needs root), but it can pull them.
+`bin/pull_sandbox_image.sh` pulls the official Docker image `gcc:13.5.0-bookworm` (Debian 12
+with GCC 13.5 for C, C++ and Fortran, which algorithms may compile: interface section 5a) to
+`/storage/work/$USER/rvswarm_images/gcc_13.5.0-bookworm.sif`. Nothing is installed in it: the
+swarm's conda environment is mounted into the container read-only at its own path, so the
+packages are those of `requirements-cluster.txt` installed there, and its Python runs on the
+image's system libraries (glibc 2.36, newer than Roar's: the direction that works). Libraries
+named in `ctx.native_library` flags (`-llapack`, `-lfftw3`, `-lgsl`) are not in the image.
+
+**The command.** `config/cluster.env` builds `RVSWARM_SANDBOX_CMD` from the image wherever the
+image and `apptainer` exist, again inside every job:
 
 ```bash
-export RVSWARM_SANDBOX_CMD='apptainer exec --containall --no-home --net --network none --nv \
+apptainer exec --containall --no-mount bind-paths --net --network none \
+  --workdir $RVSWARM_RUN_WORK --env PYTHONPATH=$PYTHONPATH \
+  --env OMP_NUM_THREADS=$OMP_NUM_THREADS --env MKL_NUM_THREADS=... --env OPENBLAS_NUM_THREADS=... \
   --bind $RVSWARM_HARNESS_DIR:$RVSWARM_HARNESS_DIR:ro --bind $RVSWARM_RUN_SNAP:$RVSWARM_RUN_SNAP:ro \
   --bind $RVSWARM_RUN_WORK:$RVSWARM_RUN_WORK \
-  --bind /path/to/store:/path/to/store:ro --bind /path/to/NEID/L2:/path/to/NEID/L2:ro \
-  /path/to/rvswarm_env.sif'
+  --bind <conda environment>:<same>:ro --bind <store>:<same>:ro --bind <L2 directory>:<same>:ro \
+  <image>
 ```
 
-The image must contain the packages of `requirements-cluster.txt`, with its `python`
-first on `PATH` at the same location as `RVSWARM_PYTHON`. If your site does not allow
-`--net --network none` for unprivileged users, drop those two flags and rely on the
-compute nodes' own network policy.
+* `--containall`: its own file systems, process ids and environment. Nothing of the job's
+  environment (paths, `RVSWARM_*`, any key) reaches the algorithm; the `--env` options pass
+  the few variables it needs.
+* `--no-mount bind-paths`: none of the site's default mounts. On Roar these include your
+  home, work, group and scratch directories, which would expose the repository with
+  `secrets/` and `state/`.
+* `--workdir`: `/tmp` and `$HOME` inside the container lie in the run's own directory and
+  are deleted with it (caches of numba, jax or torch work).
+* `--net --network none`: no network. If your site refuses this to unprivileged users,
+  `bin/check_cluster.sh` cannot start the container and says so; then set
+  `RVSWARM_SANDBOX_NET=""` in `config/local.env` and rely on the compute nodes' own policy.
+* A job with a GPU adds `--nv` and its `CUDA_VISIBLE_DEVICES`.
+* The harness fills in the `$` names for every process. With `RVSWARM_SANDBOX_IMAGE=""` you
+  can instead set a command of your own as `RVSWARM_SANDBOX_CMD` in `config/local.env`.
+
+`bin/check_cluster.sh` (section 4.2) starts a process exactly this way and checks what it can
+and cannot see; `canary_crossrun` (section 5) checks that two runs cannot pass files to each
+other. If you replace the image at the same path, bump `caching.epoch` (section 10.2) and run
+the check again.
 
 Further protections: hidden planets are drawn separately for every algorithm and code
 version, so one evaluation's truth is useless for another; and the per-run shift file
@@ -1378,7 +1498,11 @@ What to do with these numbers:
 | result has `injection_skipped: true` | the pre-check found no reduction of the pipeline scatter, so no planets were injected (section 10.1). Not an error |
 | many `implementation_failed` | read `workspace/algorithms/<id>/REVIEW.md`; specs may be too ambitious for the turn limit -- raise `implement_max_turns` |
 | algorithm needs a package | add to `audit.allowed_imports`, install on the cluster and orchestrator, document in `ALGORITHM_INTERFACE.md` |
-| `Refusing to submit` / result `status: no_sandbox` | set `RVSWARM_SANDBOX_CMD` (section 10) or `RVSWARM_ALLOW_UNSANDBOXED=1`; then re-queue with `bin/py.sh -m harness.promote enqueue --alg <id>` |
+| `Refusing to submit: no container` or `the container image ... is missing`; result `status: no_sandbox` | pull the image (`bin/pull_sandbox_image.sh`, section 10.3), or knowingly set `RVSWARM_ALLOW_UNSANDBOXED=1`. A `no_sandbox` result does not count: re-queue with `bin/py.sh -m harness.promote enqueue --alg <id>` |
+| `Refusing to submit: bin/check_cluster.sh has not passed` | run `bin/check_cluster.sh` and fix what it reports. It is needed again after a new image, a new store or a change to the container command (section 4.2) |
+| `Refusing to submit: N of the M spectra of the store are missing` | the data directory lost files (Roar's scratch purges files unread for 30 days): copy them back from your other copy (section 4.0) |
+| `bin/check_cluster.sh`: `the process did not start or did not finish` | the line quotes apptainer's message. About the network: set `RVSWARM_SANDBOX_NET=""` in `config/local.env`. About a bind path: the conda environment, the store or the data directory is missing on this host |
+| `bin/check_cluster.sh`: `CAN SEE ...` | the container shows the algorithm what it must not: an own `RVSWARM_SANDBOX_CMD` lacks `--containall` or `--no-mount bind-paths`, or the site mounts more. Submit nothing until the check passes |
 | `sbatch` rejects flags | adjust `RVSWARM_SBATCH_*` in `config/cluster.env` (`RVSWARM_SBATCH_EXTRA` takes any extra flags) |
 | want to start over | `bin/swarm.sh archive NAME --reset` keeps everything in `trials/NAME/`, then empties the swarm and runs `init` (section 6.0) |
 | `code library release vNNN differs from its MANIFEST.json` | a file of a release was edited. Releases must never change (algorithms pinned to them would silently differ): put the file back (the manifest's hashes say which). Library changes go through the toolsmith |
@@ -1464,12 +1588,25 @@ Tested here:
   apart. On the live swarm, read-only: the next library run would continue
   `codelib/attempts/c001` with cycle 1's five implementations, and `costs` reports trial 2's
   library run as one unit of each role.
+* The cluster set-up of 2026-12-18, without apptainer or a real `sbatch` (`tests/cluster_check.sh`,
+  15 checks): the container command built from an image, the pre-flight check failing without
+  a container and with one that hides nothing, the `sbatch` call of `submit_eval.sh` and its
+  refusals, and a job failing when the harness fails. With ten files of `DataSetT1` copied into the development
+  container, in a throwaway copy of the repository: the ingest; the pre-flight check's data,
+  store, C, C++ and OpenMP builds and data reading; and the twelve queued evaluations
+  (baselines, canaries and cycle 1's five algorithms) at the screen stage, without a
+  container. All ran without error. The three algorithms with C reduction steps (`c001_P03`,
+  `P05`, `P10`) built them and ran them on the real spectra. With 7 development epochs, all
+  five then returned the pipeline RVs, as they are written to do below 30 to 40 epochs, and
+  the transfer fit needs at least 25 epochs, so no planet transfer was measured. A 50 m/s
+  shift moved the pipeline RVs, per-order RVs, CCF velocity grid and wavelength scale of
+  these files by exactly 50 m/s.
 
-Not tested here, because this container has no API key, no `sbatch` and only 16
-spectra from one hour:
+Not tested here, because this container has no API key, no `sbatch`, no apptainer and no
+complete data set:
 
-* **The container wrapper** (`RVSWARM_SANDBOX_CMD`). Only the substitution mechanism was
-  tested, with a dummy wrapper. Build and test the real one before trusting any score;
+* **The container on Roar** (`RVSWARM_SANDBOX_CMD`, section 10.3): the image, the
+  apptainer options and the site's mounts. `bin/check_cluster.sh` tests it there, and
   `canary_crossrun` must fail the gate with it.
 * **The reduction cache on the cluster's file systems** (sizes, scratch purges, many jobs
   writing at once) and with real line-by-line products.

@@ -36,8 +36,9 @@ and the rules the code relies on. How to set up, run and steer a swarm is in
 | `swarm/mock.py` | canned replies for `RVSWARM_MOCK_LLM=1` | `respond`, `agent` |
 | `harness/evaluate.py` | one algorithm at one stage: audit, runs with and without planets, scoring, report | `evaluate` |
 | `harness/promote.py` | tickets and the fixed promotion rules | `enqueue`, `advance` |
-| `harness/` (others) | `config` (paths), `audit` (static code audit), `runner` (one step in its own process), `dataset`/`backends`/`l2io`/`ingest` (data), `injection`, `score`, `sanitize`, `cache`, `residual_diagnostics/` | |
-| `bin/` | `swarm.sh` and `py.sh` set `RVSWARM_ROOT`, load `config/cluster.env` and `local.env`, then run Python; `submit_eval.sh`, `submit_ingest.sh` (SLURM); `new_swarm.sh` (clone a swarm) | |
+| `harness/` (others) | `config` (paths), `audit` (static code audit), `runner` (one step in its own process), `dataset`/`backends`/`l2io`/`ingest` (data), `injection`, `score`, `sanitize`, `cache`, `residual_diagnostics/`, `cluster_check` (the pre-flight check: it starts a process the way `evaluate` starts an algorithm, through `evaluate.run_env` and `evaluate.sandbox_prefix`) | |
+| `bin/` | `swarm.sh` and `py.sh` set `RVSWARM_ROOT`, load `config/cluster.env` and `local.env`, then run Python; `submit_eval.sh` (one `eval_job.sbatch` per ticket), `watch_evals.sh`, `submit_ingest.sh` (SLURM); `check_cluster.sh`, `pull_sandbox_image.sh` (the cluster set-up); `new_swarm.sh` (clone a swarm) | |
+| `config/cluster.env` | shell settings for every script and job: Python, SLURM, and the container command `RVSWARM_SANDBOX_CMD`, rebuilt from the image `RVSWARM_SANDBOX_IMAGE` on every host and in every job | |
 
 ## A cycle, in code
 
@@ -99,7 +100,7 @@ says what each test covers. By rule above:
 
 | rule | tests |
 |---|---|
-| 1 | `selftest.sh` (canary cheaters, forbidden code, results passed between runs) |
+| 1 | `selftest.sh` (canary cheaters, forbidden code, results passed between runs); `cluster_check.sh` (the container command, the pre-flight check, the refusals of `submit_eval.sh`) |
 | 2 | `test_phases.py`, `test_implement.py`, `test_budget_stop.py`, `mock_resume.sh` |
 | 5 | `test_config.py` |
 | 7 | `test_codelib.py` |

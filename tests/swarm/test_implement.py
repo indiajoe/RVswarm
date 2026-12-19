@@ -316,8 +316,10 @@ alg = WS / "algorithms" / "c001_R1"
 (alg / "algorithm.yaml").write_text("name: x\nresources: {cpus: 64, mem_gb: 1, hours: 50, gpus: 0}\n")
 got = C.Cycle._apply_resources(alg, {"cpus": 64, "mem_gb": 1.5, "hours": 50, "parallel_runs": True})
 man = yaml.safe_load((alg / "algorithm.yaml").read_text())
+caps = C.hconfig.load()["resources"]
 check("recommended resources are clipped to the harness caps",
-      man["resources"] == {"cpus": 32, "mem_gb": 4, "hours": 8.0, "gpus": 0, "parallel_runs": True}, (got, man))
+      man["resources"] == {"cpus": int(caps["max_cpus"]), "mem_gb": 4, "hours": float(caps["max_hours"]["screen"]),
+                           "gpus": 0, "parallel_runs": True}, (got, man))
 check("nonsense recommendations are ignored", C.Cycle._apply_resources(alg, {"cpus": "many"}) == ""
       and C.Cycle._apply_resources(alg, None) == "")
 

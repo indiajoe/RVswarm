@@ -3,7 +3,7 @@
 # The ONLY path by which an algorithm reaches the hidden data.  Deliberately dumb:
 #   1. apply the fixed promotion rules (screen -> full -> sealed)
 #   2. turn every ticket in state/eval_queue/ into one SLURM job
-# Run it by hand or from cron on a node that has `sbatch`.
+# Run it by hand, from bin/watch_evals.sh or from cron, on a node that has `sbatch`.
 #   bin/submit_eval.sh            submit with sbatch
 #   bin/submit_eval.sh --local    run the jobs right here, one after another (testing)
 # -----------------------------------------------------------------------------
@@ -12,14 +12,23 @@ source "$(dirname "$0")/_common.sh"
 MODE="${1:-slurm}"
 
 if [ -z "${RVSWARM_SANDBOX_CMD}" ] && [ "${RVSWARM_ALLOW_UNSANDBOXED}" != "1" ]; then
-  echo "Refusing to submit: set RVSWARM_SANDBOX_CMD in config/cluster.env (RUNBOOK section 10)," >&2
-  echo "or RVSWARM_ALLOW_UNSANDBOXED=1 to knowingly run algorithm code un-contained." >&2
+  if [ -n "${RVSWARM_SANDBOX_IMAGE}" ]; then
+    echo "Refusing to submit: the container image $RVSWARM_SANDBOX_IMAGE or the command apptainer is" >&2
+    echo "missing (bin/pull_sandbox_image.sh; RUNBOOK section 10.3)." >&2
+  else
+    echo "Refusing to submit: no container for algorithm code. Pull its image with bin/pull_sandbox_image.sh" >&2
+    echo "(RUNBOOK section 10.3), or set RVSWARM_ALLOW_UNSANDBOXED=1 to knowingly run algorithm code un-contained." >&2
+  fi
   exit 1
 fi
+# Nothing goes out until bin/check_cluster.sh has passed with this container, data set and store,
+# nor while a spectrum of the store is missing (a scratch purge).
+"$PY" -m harness.cluster_check --before-submit || exit 1
 
 "$PY" -m harness.promote advance
 
 shopt -s nullglob
+failed=0
 for T in state/eval_queue/*.json; do
   read -r ALG STAGE CPUS MEM GPUS MINUTES < <("$PY" -m harness.promote fields "$T")
   NAME="$(basename "$T")"
@@ -44,5 +53,8 @@ for T in state/eval_queue/*.json; do
   else
     echo "sbatch failed for $ALG / $STAGE; ticket returned to the queue" >&2
     mv "state/eval_submitted/$NAME" "$T"
+    failed=1
   fi
 done
+# a failed sbatch shows in the exit status, so that bin/watch_evals.sh stops instead of retrying for ever
+exit $failed

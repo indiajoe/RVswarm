@@ -117,14 +117,17 @@ promotion:                       # applied by harness/promote.py -- no agent inp
   success_min_families: 2              # ... from at least this many families
 
 resources:                       # hard caps on what an algorithm may request
-  max_cpus: 32
-  max_mem_gb: 256
+  # Penn State Roar, allocation sqm107_b: at most 20 cores (or a GPU) per evaluation. Its nodes
+  # have 4 GB per core, and SLURM charges a job for whichever is larger, its cores or its memory
+  # divided by 4 GB; so memory is capped at 20 x 4 GB.
+  max_cpus: 20
+  max_mem_gb: 80
   max_hours: {screen: 8, full: 16, sealed: 24}
   max_gpus: 1
   # an algorithm requests hours for the SCREEN stage; larger stages get this multiple
   # (screen and full now use the same data; full has one more run, sealed uses all data)
   time_factor: {screen: 1, full: 2, sealed: 3}
-  default: {cpus: 8, mem_gb: 64, hours: 4, gpus: 0}
+  default: {cpus: 8, mem_gb: 32, hours: 4, gpus: 0}
 
 audit:
   allowed_imports: [numpy, scipy, sklearn, torch, jax, jaxopt, optax, numba, pandas,

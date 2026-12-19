@@ -81,6 +81,21 @@ def read_manifest(alg_dir: Path, cfg: dict) -> dict:
     return man
 
 
+def run_env(run_dir: Path, snap: Path, cpus: int) -> dict:
+    """Environment of one algorithm process; the container command is filled in from it."""
+    return dict(os.environ, PYTHONPATH=str(config.ROOT), OMP_NUM_THREADS=str(cpus),
+                MKL_NUM_THREADS=str(cpus), OPENBLAS_NUM_THREADS=str(cpus),
+                RVSWARM_RUN_WORK=str(run_dir), RVSWARM_RUN_SNAP=str(snap),
+                RVSWARM_HARNESS_DIR=str(config.ROOT / "harness"))
+
+
+def sandbox_prefix(env: dict) -> list[str]:
+    """The container command RVSWARM_SANDBOX_CMD (config/cluster.env) with $RVSWARM_RUN_WORK etc.
+    filled in from env, to go in front of an algorithm process; [] if there is none."""
+    sandbox = os.environ.get("RVSWARM_SANDBOX_CMD", "").strip()
+    return shlex.split(Template(sandbox).safe_substitute(env)) if sandbox else []
+
+
 def stage_hours(res: dict, cfg: dict, stage: str) -> float:
     """Wall-time allowance for all runs of one evaluation at this stage."""
     r = cfg["resources"]
@@ -405,13 +420,8 @@ def evaluate(alg_id: str, stage: str, alg_dir: Path | None = None, out_root: Pat
                "--gpu", str(res["gpus"]), "--time-budget-s", str(int(budget_s))]
         if products is not None:
             cmd += ["--products", str(products)]
-        env = dict(os.environ, PYTHONPATH=str(config.ROOT), OMP_NUM_THREADS=str(cpus),
-                   MKL_NUM_THREADS=str(cpus), OPENBLAS_NUM_THREADS=str(cpus),
-                   RVSWARM_RUN_WORK=str(d), RVSWARM_RUN_SNAP=str(snap),
-                   RVSWARM_HARNESS_DIR=str(config.ROOT / "harness"))
-        sandbox = os.environ.get("RVSWARM_SANDBOX_CMD", "").strip()
-        if sandbox:                               # $RVSWARM_RUN_WORK etc. are expanded in the template
-            cmd = shlex.split(Template(sandbox).safe_substitute(env)) + cmd
+        env = run_env(d, snap, cpus)
+        cmd = sandbox_prefix(env) + cmd
         t1, status = time.time(), "ok"
         with open(log, "a") as fh:
             fh.write("----- " + ("preliminary reduction step (reduction/reduce.py)" if mode == "reduce"
