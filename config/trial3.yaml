@@ -14,15 +14,17 @@
 # replace those of swarm.yaml (lists are replaced whole) and must exist there. See RUNBOOK 6.0.
 #
 # Same shape as the second trial (10 proposers, 2 debate rounds, 5 implementations one after
-# another), so the two compare. Cycle 2 has no evaluation results to read unless the cluster
-# has screened cycle 1's algorithms in the meantime, so there are no post-mortems or seminars.
+# another), so the two compare. New since trial 2: the cluster has evaluated cycle 1's five
+# algorithms (2026-12-19), so cycle 2 opens with their post-mortems and a seminar on the first
+# of the topics the moderators set in cycle 1.
 # =============================================================================
 budget:
   # Expected for this cycle: the library run continuing c001 first, about 6.5 USD per repair
-  # round (one or two); the debate about 35 USD (trial 2: 35.64); five implementations about
+  # round (one or two); five post-mortems, assumed about 1 USD each, and a seminar of a few USD
+  # (neither measured yet); the debate about 35 USD (trial 2: 35.64); five implementations about
   # 17 USD each (trial 2's calls priced under the current settings; 29 as run); and the library
   # run at the end of the cycle, 11 USD plus about 6.5 per repair round (trial 2: 23.78 with two
-  # repair rounds): about 140 to 160 USD in all.
+  # repair rounds): about 150 to 170 USD in all.
   # usd_per_cycle counts this cycle only. usd_per_month and usd_total count the whole ledger,
   # which already holds trial 2 (204.32 USD): keep them at that plus the cycle cap, and below
   # what the account holds, with auto-reload off. (usd_per_month counts calendar months.)
@@ -39,7 +41,7 @@ cycle:
   select_per_cycle: 5
   wildcard_slots: 1
   seminar_topics: 1
-  max_postmortems_per_cycle: 4
+  max_postmortems_per_cycle: 5   # one for each of cycle 1's five evaluated algorithms
 
 # the same 10 proposers as in trial 2
 proposer_slots:

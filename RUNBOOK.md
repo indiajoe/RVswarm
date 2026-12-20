@@ -570,7 +570,7 @@ nothing has to be submitted.
 | numerical analyst, performance engineer, 1-hour cache | not yet written | yes | yes | yes |
 | reviews batched, optimisation threshold, code library | no | only after the resume: `c001_P03`'s consult and the first library run | yes, after a library run that continues `c001` | yes |
 | spending cap (USD) | 270 | 180 (the account held 192.17), then 230 to finish | 200 for the cycle | 1 200 per cycle |
-| cost (USD; section 11.2) | 147.68 | 204.32 | to be measured (140 to 160 expected) | about 360 per cycle expected (section 11.3) |
+| cost (USD; section 11.2) | 147.68 | 204.32 | to be measured (150 to 170 expected) | about 360 per cycle expected (section 11.3) |
 
 Each kind of call runs at full size, so its cost per unit carries over to the full run.
 The first trial is kept read-only in `trials/trial1_2026-11-15/`; its cost report is
@@ -680,7 +680,7 @@ import it. The library run at the end of cycle 2 then builds `v002` from cycle 2
 implementations. If they do not pass it, cycle 2 runs without a library, and its library run
 starts afresh from all ten implementations.
 
-If the cluster has evaluated cycle 1's algorithms before trial 3 (section 5), cycle 2 also
+The cluster evaluated cycle 1's five algorithms on 2026-12-19 (section 5), so cycle 2 also
 starts with their post-mortems (one per algorithm, assumed about 1 USD each, not yet measured)
 and a seminar (a few USD), which the trial then measures too.
 
