@@ -446,14 +446,22 @@ that an algorithm will run on the cluster. Give it real spectra:
   cluster, an algorithm would have to carry dated numbers in its code. The rules forbid
   this, the self-test rewards nothing (it scores nothing), and the code review would show
   it. Nor can an algorithm read them during an evaluation: the container shows each run
-  only its own data (section 10.3). When later spectra are at hand, stage them, change `_TOY` in `config/local.env` and
-  rebuild the store. Shuffling or shifting the time stamps of the files would not hide
+  only its own data (section 10.3). When later spectra are at hand, stage them, change the `_TOY` paths in
+  `config/local.env` and rebuild the store. Shuffling or shifting the time stamps of the files would not hide
   the dates: other header values still hold them, and each spectrum's barycentric velocity
   gives the time of year. It would also make the self-test see a time series unlike the
   one on the cluster.
 * **Copies, not links, on storage that is not purged**: a directory outside the
   repository; on Roar in work storage, not scratch (about 13 GB for 100 files).
   Algorithms that use the full spectra read these files at every self-test.
+* **Visible where the orchestrator runs.** If it runs in the development container, they
+  must be visible inside that container: under `WorkingDirectory`, which the container
+  sees as `/workspace`. The trial swarm's `ToySetT1` is kept there, and
+  `config/local.env` gives its path both inside the container and on Roar. Where the
+  directory is not visible, the self-tests use the synthetic Sun without a warning. The
+  development container has no apptainer, so self-tests there run outside the container,
+  with only the static code check between agent code and the harness secret (section
+  10.3).
 
 Set `RVSWARM_TOY_DATA_DIR` in `config/local.env` to that directory and build its store
 (again whenever the files change, but not during an implement phase):
@@ -477,7 +485,10 @@ Algorithms with their own reduction step took about 2 s per spectrum in trial 3 
 a spectrum takes about half a second of that). A first self-test of such an algorithm
 therefore takes about half a minute on 10 spectra and 1 to 3 minutes on 40 to 100; a
 self-test after a change outside `reduction/` takes seconds (the reduction cache).
-Algorithms without a reduction step take 10 to 100 s, whatever the number.
+Algorithms without a reduction step take 10 to 100 s, whatever the number. Measured on
+2026-12-21 in the development container, on `ToySetT1`: c002_P01's first self-test took
+2 minutes on 11 spectra (8 days). Its reduction step reads the spectra three times, and it
+used 13% of a core while the host was fully loaded (load 9 on 8 cores).
 
 If `RVSWARM_TOY_DATA_DIR` is empty, a synthetic Sun is used instead: 302 epochs, run once
 as they are and once with injected planets, and scored. That is roughly six times the work
@@ -1733,8 +1744,9 @@ Tested here:
   way. Checked offline only: `tests/toy_check.sh` (now 13 checks) runs a self-test in a
   recording stand-in for the container. `tests/cluster_check.sh` (now 17) checks the command
   and that the pre-flight check names the test spectra among what a container must not
-  see. Not yet run with apptainer on Roar: the first `bin/check_cluster.sh` after this
-  change is the test.
+  see. On Roar, `bin/check_cluster.sh` passed with apptainer on 2026-12-21: the container
+  read the curated store and L2 files and could not see the test spectra or their store.
+  A self-test inside the container has not yet run on Roar.
 
 Not tested here, because this container has no API key, no `sbatch`, no apptainer and no
 complete data set:
