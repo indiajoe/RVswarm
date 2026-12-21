@@ -31,6 +31,8 @@ resources:
                             # capped at 8 / 16 / 24 h. Request memory for the complete data set.
   parallel_runs: false      # true: the injected runs of an evaluation share the CPUs concurrently, after
                             # the un-injected run (CPU only; each of the two phases gets half the hours)
+# test_spectra: 40          # optional, local self-test only (section 7): how many real test spectra it
+                            # uses when the main path needs more than the default of about 10
 ```
 
 **CPU time on the cluster is scarce.** Ask for what the code really uses: single-threaded
@@ -320,20 +322,38 @@ documented interfaces. All findings are in `algorithms/<alg_id>/REVIEW.md`.
 
 ## 7. Local self-test available to implementers
 
-The `run_tests` tool runs the audit and then the algorithm on a tiny local data set,
-because the orchestrator host has little compute. Normally this is **about five real
-NEID spectra picked by the human scientists** (the report is then titled "Smoke test").
-It proves that the code runs on real data and returns the right shapes, nothing more:
-five spectra cannot measure scatter or planet preservation, which are measured only on
-the cluster. Consequences for implementers:
+The `run_tests` tool runs the audit and then the algorithm on a small local data set. It
+runs on the orchestrator host, a small machine shared with other users, so it only checks
+that the code will run on the cluster. Normally the data are **real NEID spectra of the
+same kind as the evaluation data, picked by the human scientists apart from the evaluation
+data** (the report is then titled "Check on real NEID spectra"). The test set holds about a
+hundred; a test takes whole observing days, evenly spread in time over the set, until it
+has **about 10**. The algorithm runs once, without injected planets, and nothing
+is scored: scatter and planet preservation are measured only on the cluster. Consequences
+for implementers:
 
-* The code must run without crashing when `n_obs` is about 5: clip ranks and numbers of
-  components to the data, and fall back to the pipeline RV where a model cannot be fitted.
-* Never tune anything to those few spectra.
-* The report lists, per spectrum, the injected shift and the change in your output; for a
-  planet-preserving method these agree.
+* Methods are specified so that every step runs on that few, by the same code: each size
+  that grows with the data (components, regressors, basis functions, knots, folds,
+  segments) is a rule in the number of observations, capped at the value meant for the
+  full data, and a minimum number of observations appears only where the mathematics
+  needs one. The evaluation data are never that small, so a minimum set for quality would
+  only keep the main path from being tested, and a bug in a path the self-test never ran
+  shows up first on the cluster, where it costs the evaluation.
+* If a step still cannot run on about 10 observations, set `test_spectra: N` in
+  `algorithm.yaml` before the first test, with N the smallest number that runs every
+  step. Whole days are taken, so you may get a few more. `test_spectra` changes nothing
+  on the cluster; a method that needs more spectra than the test set holds cannot have
+  its main path checked locally.
+* The report warns when your corrected RVs are the pipeline RVs plus a constant, as a
+  fallback would return.
+* Never tune anything to these spectra.
+* The report gives the fraction of finite outputs (the cluster's gate needs at least
+  0.95) and a table of the pipeline RV and your corrected RV, for up to 40 spectra evenly
+  spaced in time.
 * It shows your log, `ctx.metric` values and `ctx.diagnostic` arrays unchanged (reports
   on real data show them only in reduced form, section 3).
+* Run it when the code is complete and after each fix, not to explore.
 
-If no real frames are configured, a toy synthetic Sun with the same array shapes is used
-instead (about 300 observations over about 900 days). It is not physically faithful.
+If no real spectra are configured, a toy synthetic Sun with the same array shapes is used
+instead (about 300 observations over about 900 days), run once as it is and once with
+injected planets, and scored. It is not physically faithful.

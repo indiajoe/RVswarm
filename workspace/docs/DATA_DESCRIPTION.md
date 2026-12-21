@@ -162,7 +162,9 @@ are 1e-4 to 4e-4.
 
 ## The toy data used by `run_tests`
 
-Normally about five real NEID spectra of the same kind as the evaluation data, picked by
-the human scientists. If none are configured: a synthetic Sun with the same array shapes
-and names (random line list, Gaussian CCFs, simple correlated activity). Either way it
-is for checking that code runs. It says nothing about what works on the full data set.
+Normally about a hundred real NEID spectra of the same kind as the evaluation data, picked
+by the human scientists apart from the evaluation data; a test uses about 10 of them
+unless the algorithm asks for more (ALGORITHM_INTERFACE.md section 7). If none are configured: a
+synthetic Sun with the same array shapes and names (random line list, Gaussian CCFs,
+simple correlated activity). Either way it is for checking that code runs. It says
+nothing about what works on the full data set.

@@ -4,7 +4,7 @@
     python -m harness.ingest shard    --chunk 17         # one array task
     python -m harness.ingest finalize                    # merge scalars, write manifest
     python -m harness.ingest sample                      # tiny store from the sample files (local)
-    python -m harness.ingest toy                         # store of the few frames used by run_tests
+    python -m harness.ingest toy                         # store of the test spectra used by run_tests
 
 The store holds one compressed .npz per observing day (scalars, per-order RVs,
 CCFs, activity indices) plus a manifest that maps observations to raw files so
@@ -202,7 +202,7 @@ def main(argv=None) -> None:
     cfg = config.load()
     l2_dir = a.l2_dir or cfg["data"]["l2_dir"]
     if a.cmd in ("sample", "toy"):
-        if a.cmd == "toy":                     # the few hand-picked frames for the implementers' test
+        if a.cmd == "toy":                     # the humans' test spectra for the implementers' self-test
             l2_dir = a.l2_dir or cfg["data"].get("toy_l2_dir")
             if not l2_dir:
                 raise SystemExit("set data.toy_l2_dir in config/harness.yaml (or RVSWARM_TOY_DATA_DIR)")

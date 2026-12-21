@@ -114,6 +114,10 @@ cycle:
   optimise_min_core_hours: 4     # the engineer's estimate of one screen evaluation, in core-hours. Trial 2: its
                                  # estimates were 0.03 to 0.8, yet the passes and the reviews after them cost
                                  # 6 to 18 USD per algorithm, mostly to change the resource request
+  selftest_cores: 4              # cores the implementers' self-tests may use together on the orchestrator host
+                                 # (a cluster submit node: keep it small). Each self-test gets this divided by
+                                 # api.max_concurrency, at least 1 (fewer if its algorithm asks for fewer).
+                                 # RVSWARM_TOY_CPUS in config/local.env overrides the per-test number
   max_postmortems_per_cycle: 16
   submit_command: ""             # e.g. "bin/submit_eval.sh" if this host has sbatch, or an ssh command
 

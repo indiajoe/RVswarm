@@ -238,9 +238,11 @@ class Cycle:
         self.reg = registry.load()
         self.slots = {s["id"]: s for s in self.cfg["proposer_slots"]}
         self._system = None
-        # local self-tests of parallel implementers share this host's cores (harness/evaluate.py)
-        os.environ.setdefault("RVSWARM_TOY_CPUS", str(max(1, (os.cpu_count() or 2)
-                                                          // max(1, int(self.cfg["api"]["max_concurrency"])))))
+        # local self-tests of parallel implementers share at most cycle.selftest_cores of this host's
+        # cores (harness/evaluate.py); an RVSWARM_TOY_CPUS set by the operator wins
+        cores = min(os.cpu_count() or 1, int(self.cfg["cycle"]["selftest_cores"]))
+        os.environ.setdefault("RVSWARM_TOY_CPUS",
+                              str(max(1, cores // max(1, int(self.cfg["api"]["max_concurrency"])))))
 
     @property
     def system(self) -> str:

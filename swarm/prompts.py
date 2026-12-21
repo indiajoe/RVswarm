@@ -118,6 +118,19 @@ the method to fit the default environment. Python is the preferred language: ask
 C++, Fortran or Julia only when Python (NumPy, Numba, JAX, PyTorch) would be significantly slower, \
 and say why.
 
+Small data. The method is meant for the evaluation data (a few hundred to a couple of thousand \
+observations), but its code is first checked end to end on about 10 real spectra (whole days spread \
+out in time), and a step that does not run there runs for the first time on the cluster, where \
+a failure costs the evaluation. So give every size that grows with the data (components, regressors, \
+basis functions, knots, neighbours, folds, segments, training sets) as a rule in the number of \
+observations n that the step works on, capped at the value meant for the full data (for example \
+"k = min(8, n // 5)"), so that every step runs on 10 observations by the same code, with no separate \
+test mode; the result there need not be good. Put a minimum n below which the method falls back only \
+where the mathematics needs one (more observations than free parameters after this scaling), and \
+state it with its reason: the evaluation data are never that small, so a minimum set for quality would \
+only keep the main path from being tested. If a step truly cannot run on so few, say so and give the \
+smallest n it needs.
+
 ## 3a. Preliminary reduction
 Write "None" if `reduction: none`. A preliminary reduction step turns the data into intermediate \
 products that depend on the data alone, not on your correction model: for example line-by-line \
@@ -231,7 +244,12 @@ def critique_prompt(skeptic: str, pid: str, proposal: str, rnd: int = 1, rounds:
                 "3. **Cheapest fix** -- for each, the smallest change to the specification that would remove or "
                 "reduce the risk.\n"
                 "4. **Ambiguities** -- places where an implementer would have to guess.\n"
-                f"5. {rule}\n\n" + verdict +
+                "5. **Small data** -- in one line: does every step run, by the same code, on the 10 or so "
+                "observations of the local test that checks the implementation (its result there need not "
+                "be good), with every data-dependent size scaling with the number of observations and a "
+                "minimum number of observations only where the mathematics needs one? If not, name the "
+                "fixed size or threshold that stops it and how it could scale instead.\n"
+                f"6. {rule}\n\n" + verdict +
                 "Be specific and brief (under 500 words). If you see what would make the idea stronger, say it.")
         prev = ""
     else:
@@ -420,16 +438,19 @@ def implement_prompt(alg_id: str, parents: list[str], reduction: tuple = ("none"
             "- The evaluation is fixed and you cannot see the real data. Do not add anything whose purpose is "
             "to do well on the score rather than to implement the method; in particular nothing that fits "
             "free functions of time unless the specification's mechanism calls for it.\n\n"
-            "Use `run_tests` to check your work until it completes without error. The orchestrator host has "
-            "little compute, so the local test data is deliberately tiny: normally about five real NEID "
-            "spectra (the report then says 'Smoke test'). That proves only that the code runs on real data, "
-            "so your code MUST run without crashing when `n_obs` is that small (clip ranks and component "
-            "counts to the data, fall back to the pipeline RV where a model cannot be fitted) and must not "
-            "be tuned to those few spectra. Compare the last two columns of the smoke table: for a method "
-            "that preserves planets the change in your output follows the injected shift. If instead the "
-            "report is for the synthetic toy Sun, make sure injected planets survive there (transfer near 1) "
-            "unless the notes explain why the toy is misleading for this method. When you are done, reply "
-            "with a three-line summary.")
+            "Use `run_tests` to check your work until it completes without error. It runs on the orchestrator "
+            "host, a small machine shared with other users, so it only checks that the code will run on the "
+            "cluster: normally on about 10 real NEID spectra of the kind evaluated there, once, without "
+            "injected planets and without a score (the report then says 'Check on real NEID spectra'). Where "
+            "the specification says how the method scales down to so few observations, implement that, and "
+            "add no minimum number of observations of your own beyond what the mathematics needs. If a step "
+            "still cannot run on so few, set `test_spectra: N` in `algorithm.yaml` before the first test, N "
+            "the smallest number that runs every step (interface section 7). Run it when the code is complete and after "
+            "each fix, not to explore. Check in the log that the main path ran, not only a fallback for too "
+            "few spectra, and do not tune anything to these spectra. "
+            "If instead the report is for the synthetic toy Sun, make sure injected planets survive there "
+            "(transfer near 1) unless the notes explain why the toy is misleading for this method. When you "
+            "are done, reply with a three-line summary.")
 
 
 REVIEW_SCHEMA = {
@@ -468,7 +489,9 @@ def review_prompt(alg_id: str, spec: str, files: str, toy_report: str, library: 
             "and does not recompute that step (the reused code itself is not under review); `new` means the step "
             "is in `reduction/reduce.py` with its products documented; `none` means no `reduction/`.\n"
             "3. Correctness: units (m/s vs km/s), sign conventions, array alignment with `ds.obs_id`, NaN "
-            "handling, behaviour both with about 5 and with a couple of thousand observations. Indices: every "
+            "handling, behaviour both with the few observations of the local test (about 10, or `test_spectra` "
+            "in `algorithm.yaml`, which must be large enough for the main path to run) and with a couple of "
+            "thousand. Indices: every "
             "index in the project documents is 0-based; check each order, pixel and velocity index against "
             "that, especially where the specification gives numbers and where arrays pass to Fortran or "
             "Julia (1-based, column-major). A numerical analyst reviews precision and conditioning "
@@ -509,7 +532,8 @@ def numerics_prompt(alg_id: str, spec: str, files: str, toy_report: str, library
             "large numbers; interpolation whose error is not small compared with 0.1 m/s; inconsistent "
             "Doppler formulae or constants; accumulated rounding in long sums.\n"
             "3. Conditioning. Normal equations where QR or SVD is needed; unscaled polynomial or time bases; "
-            "rank-deficient fits (also when `n_obs` is about 5); matrix inverses where a solve is meant; "
+            "rank-deficient fits (also with the few observations of the local test); matrix "
+            "inverses where a solve is meant; "
             "covariance matrices without the jitter that keeps a Cholesky factorisation alive; "
             "regularisation whose strength depends on the units of the inputs.\n"
             "4. Iterations and randomness. Convergence tests that can pass without convergence or never "

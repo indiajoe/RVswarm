@@ -1,6 +1,6 @@
 # Tests
 
-Everything here runs offline: no API key, no cluster, no data, nothing billed. The real swarm's
+Everything here runs offline: no API key, no cluster, no data set, nothing billed. The real swarm's
 `state/` and `workspace/` are never read or changed; each test works in a scratch directory under
 `$TMPDIR`, deleted when it passes and kept (and named) when it fails.
 
@@ -16,6 +16,7 @@ and exits with a non-zero status if any check failed; `run_all.sh` prints one li
 |---|---|---|
 | `selftest.sh` | the harness on a synthetic Sun: honest baselines pass the gate; the canary cheaters, forbidden code and an attempt to pass results between runs fail; the pre-check; the reduction cache; the filter on what algorithms print; the residual diagnostics; the sealed days (whole random 60-day blocks spread over the time span, fixed by the seed, never seen by the screen and full stages) and the cap on planet periods by the span of the days scored | 3 min |
 | `cluster_check.sh` | the cluster plumbing, without apptainer, sbatch or data: everything run in its scratch clone writes there, even when started from `run_all.sh`; the container command `config/cluster.env` builds from an image (contained, none of the site's mounts, no network, data read-only; `--nv` in GPU jobs; none without the image); the pre-flight check `bin/check_cluster.sh` failing without a container and with one that hides nothing, and on data files that are links; `bin/submit_eval.sh` with a fake `sbatch`: one job per ticket with the ticket's resources and the account's flags, a failed `sbatch` returning the ticket, and its refusals (before the check passed, after the container changed, while a spectrum of the store is missing); an evaluation job failing when the harness fails | 0.5 min |
+| `toy_check.sh` | the implementers' self-test on the humans' real test spectra: one run without injected planets, also for an algorithm that asks for parallel runs, nothing scored, and a report whose table of spectra is cut to 40 evenly spaced rows; how many spectra it uses (whole days, evenly spread, until there are 10, or as many as `test_spectra` in `algorithm.yaml` asks for; the day choice worked by hand) and the warning when the output is the pipeline RV plus a constant; and a scratch clone's self-tests use the synthetic Sun even when the real swarm's `config/local.env` names test spectra. The checks on real spectra need the sample files of `data.l2_dir` (the development container) and are skipped elsewhere | 1 min |
 | `swarm/test_config.py` | `swarm/settings.py`: overlays may only change settings that exist in `config/swarm.yaml`, with values of the same kind; roles, model tiers, prices and limits fit together; every overlay in `config/` is valid; every setting is read by the code | 1.5 min |
 | `swarm/test_codelib.py` | `swarm/codelib.py`, the code library: its checks, releases, copying modules into algorithms, catalog | 0.5 min |
 | `swarm/test_budget_stop.py` | the spending caps, an account without credit, Batches API records and their resumption (also when the requests changed in between) | 1 min |
@@ -32,7 +33,8 @@ The swarm's tests use a fake model (`RVSWARM_MOCK_LLM=1` or a fake API client) a
 swarm in `swarm/small_swarm.yaml`. Shared set-up: `swarm/_common.py` (Python: `setup`, `check`,
 `finish`) and `swarm/_scratch_clone.sh` (a scratch clone of the repository, with the working tree's
 changes, for the mock cycles and the cluster test; it is `RVSWARM_ROOT` for everything run in it,
-so nothing follows the real repository's `RVSWARM_ROOT` that `run_all.sh` exports). `algs/` holds small algorithms the harness self-test uses.
+so nothing follows the real repository's `RVSWARM_ROOT` that `run_all.sh` exports, and its
+self-tests always use the synthetic Sun). `algs/` holds small algorithms the harness self-test uses.
 
 To add a check, put it in the test that covers that part of the code; a new test file goes into
 `run_all.sh` as well.

@@ -11,8 +11,8 @@ real data, and they could then tune methods to those values. So in screen and fu
   values are shown in full; at most `max_arrays` arrays.
 
 Sealed reports show only the masked error text. The complete logs and arrays are kept for the
-humans in state/algorithm_outputs/. The local toy test (synthetic data or a few hand-picked
-frames) shows everything.
+humans in state/algorithm_outputs/. The local toy test (synthetic data or the humans' test
+spectra) shows everything.
 """
 from __future__ import annotations
 

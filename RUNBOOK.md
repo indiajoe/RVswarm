@@ -190,7 +190,8 @@ The defaults are reasonable; the ones worth a conscious decision:
 * `gates.transfer_range` ([0.8, 1.2]) and `target_rms_ms` (0.20).
 * `precheck` (screen stage, ratio 0.95): no planet injection for an algorithm that does
   not reduce the scatter of the pipeline RVs (section 10.1).
-* `data.toy_l2_dir`: the few real frames for the implementers' self-test (section 4.0).
+* `data.toy_l2_dir`: the real test spectra for the implementers' self-test (section 4.0);
+  usually set through `RVSWARM_TOY_DATA_DIR` in `config/local.env`.
 * `resources`: per-evaluation caps on CPUs, memory, GPU, hours.
 
 ### 3.5 Three independent swarms
@@ -207,7 +208,7 @@ Finish sections 3.1 to 3.4 in this repository first and commit (`git clone` copi
 committed files only). Then create the three swarms from it:
 
 ```bash
-#                NAME  curated spectra of this swarm (cluster path)   ~5 test frames (orchestrator host)
+#                NAME  curated spectra of this swarm (cluster path)   ~100 test spectra (orchestrator host)
 bin/new_swarm.sh A     /storage/.../curated_set_A                     /path/to/toy_frames_A
 bin/new_swarm.sh B     /storage/.../curated_set_B                     /path/to/toy_frames_B
 bin/new_swarm.sh C     /storage/.../curated_set_C                     /path/to/toy_frames_C
@@ -235,8 +236,8 @@ Rules that keep the swarms independent:
 * **Never copy files between the `workspace/` directories**, and do not paste one
   swarm's results into another's `human_suggestions/`. Steering advice you give to one
   swarm should not be derived from what another swarm found.
-* **Use different spectra** in the three curated sets and in the three sets of test
-  frames. Overlapping epochs weaken the independence of the evidence.
+* **Use different spectra** in the three curated sets. Overlapping epochs weaken the
+  independence of the evidence.
 * **Code fixes go to all three.** Fix this repository, commit, then in each swarm
   `git pull` between cycles. `workspace/`, `state/`, `secrets/` and `config/local.env`
   are untouched by a pull. Git ignores a swarm's own data, so a commit in a swarm's
@@ -244,8 +245,9 @@ Rules that keep the swarms independent:
   curated library in `workspace/literature/`, which the repository supplies.
 * **Budget is per swarm.** `budget:` in `config/swarm.yaml` is a third of the total
   (section 11). Each swarm keeps its own ledger.
-* **The test frames may be shared** if curating three sets is a burden: they are only
-  used to check that code runs. The evaluation sets should not be shared.
+* **The test spectra may be shared**: they are only used to check that code runs. None
+  of them may be in any of the three curated sets (section 4.0). The evaluation sets
+  should not be shared.
 
 To compare the swarms (for you, not for the agents):
 
@@ -414,20 +416,72 @@ work or group storage, and copy files back when they disappear. `bin/submit_eval
 to submit while any spectrum of the store is missing, and names one, so a purge stops the
 evaluations instead of failing the algorithms.
 
-**Test frames on the orchestrator host.** The implementers' `run_tests` runs on the
-orchestrator host, which has little compute. Put about 5 hand-picked L2 frames in a
-directory there, set `data.toy_l2_dir` in `config/harness.yaml` (or
-`RVSWARM_TOY_DATA_DIR` in `config/cluster.env`) and build their store once:
+**Test spectra on the orchestrator host.** The implementers' `run_tests` runs on the
+orchestrator host, usually a cluster submit node, so it is kept light: it only checks
+that an algorithm will run on the cluster. Give it real spectra:
+
+* **About 100 spectra**, averaged like the curated set and chosen by the same criteria:
+  mostly one per day, some days with two to four (as in the curated set), over at least
+  four months. A self-test uses only about 10 of them: whole days, evenly spread over the
+  set, until it has `data.toy_test_spectra` (10, `config/harness.yaml`). An algorithm
+  whose main path needs more observations asks for more with `test_spectra: N` in its
+  `algorithm.yaml`; the 100 are there for those. All ten algorithms of cycles 1 and 2
+  return the pipeline RV below 30 to 80 observations, so on 10 spectra they would test
+  only that fallback (the report warns when the output is the pipeline RV plus a
+  constant). Since 2026-12-20 the proposal template asks for every size that grows with
+  the data to scale with the number of observations and for a minimum only where the
+  mathematics needs one, so that every step runs on 10; the skeptics check it, and
+  implementers add no minimums of their own. The setting affects only the self-test,
+  never the cluster. The agents'
+  documents say the test set holds "about a hundred"; if you stage a very different
+  number, have those texts changed (`workspace/docs/ALGORITHM_INTERFACE.md` section 7
+  and `DATA_DESCRIPTION.md`, `swarm/prompts.py`, `swarm/tools.py`).
+* **None of them in any curated set**, now or later. Best are spectra at least two months
+  after the end of every curated set. The self-test shows the implementer everything the
+  algorithm prints (section 9). Spectra on or near evaluation days therefore show per-day
+  values that the cluster's reports hide, and activity stays correlated for days to
+  weeks. `ToySetT1` (staged 2026-12-21) is not from such a later period. Its 100
+  spectra were drawn from the same period as `DataSetT1` (2020-12 to 2025-12), but none
+  of them is in it, because no later spectra were at hand. That is acceptable. To use such values on the
+  cluster, an algorithm would have to carry dated numbers in its code. The rules forbid
+  this, the self-test rewards nothing (it scores nothing), and the code review would show
+  it. When later spectra are at hand, stage them, change `_TOY` in `config/local.env` and
+  rebuild the store. Shuffling or shifting the time stamps of the files would not hide
+  the dates: other header values still hold them, and each spectrum's barycentric velocity
+  gives the time of year. It would also make the self-test see a time series unlike the
+  one on the cluster.
+* **Copies, not links, on storage that is not purged**: a directory outside the
+  repository; on Roar in work storage, not scratch (about 13 GB for 100 files).
+  Algorithms that use the full spectra read these files at every self-test.
+
+Set `RVSWARM_TOY_DATA_DIR` in `config/local.env` to that directory and build its store
+(again whenever the files change, but not during an implement phase):
 
 ```bash
 bin/py.sh -m harness.ingest toy
 ```
 
-`run_tests` then runs each new algorithm on those frames, once as they are and once with
-small injected shifts, and reports only whether the code ran and what it returned. Five
-frames cannot measure scatter or planet preservation; an algorithm that absorbs planets
-is caught only by the `screen` stage on the cluster. If `data.toy_l2_dir` is empty, a
-synthetic Sun is used instead (heavier, but it does test planet preservation).
+`run_tests` then runs each new algorithm once on these spectra, without injected planets,
+and reports whether the code ran and what it returned. Nothing is scored; an algorithm
+that absorbs planets is caught by the `screen` stage on the cluster. The self-tests share
+`cycle.selftest_cores` (4) of the host's cores: each gets that number divided by
+`api.max_concurrency`, at least one (`config/swarm.yaml`). To see what an implementer
+will see, and how long it takes, run one by hand with its output outside `workspace/`:
+
+```bash
+bin/py.sh -m harness.evaluate --alg-dir workspace/algorithms/c002_P01 --stage toy --out-root ~/toycheck
+```
+
+Algorithms with their own reduction step took about 2 s per spectrum in trial 3 (reading
+a spectrum takes about half a second of that). A first self-test of such an algorithm
+therefore takes about half a minute on 10 spectra and 1 to 3 minutes on 40 to 100; a
+self-test after a change outside `reduction/` takes seconds (the reduction cache).
+Algorithms without a reduction step take 10 to 100 s, whatever the number.
+
+If `RVSWARM_TOY_DATA_DIR` is empty, a synthetic Sun is used instead: 302 epochs, run once
+as they are and once with injected planets, and scored. That is roughly six times the work
+of 100 real spectra and fifty times that of a test on 10: more spectra, two runs instead
+of one, and making a synthetic spectrum takes as long as reading a real one.
 
 **Enlarging or replacing the set.** Stage the new files in a new directory, set a new
 `data.store_dir`, bump `injection.epoch`, re-run the ingest, then re-queue baselines,
@@ -638,9 +692,9 @@ Things to know:
 * **It can be interrupted.** Kill it and run the same command again: it resumes at the
   phase where it stopped and picks up batches already submitted.
 * **Implementer self-test.** The implement phase runs each new algorithm on the
-  orchestrator host: on your hand-picked frames if `data.toy_l2_dir` is set and
-  `harness.ingest toy` was run (section 4.0), otherwise on the synthetic Sun, as in the
-  first trial.
+  orchestrator host: once on your test spectra if `RVSWARM_TOY_DATA_DIR` is set and
+  `harness.ingest toy` was run (section 4.0), otherwise twice on the synthetic Sun, as in
+  the first three trials.
 * **First live use.** The second trial is the first live run of the 1-hour cache, the
   repair rounds, the numerical analyst, the performance engineer with its optimisation
   pass, and the `reduction` declaration of proposals. If a phase fails, the error is in
@@ -883,7 +937,8 @@ How your design points are implemented:
   cycles' proposals, every second contributing slot is asked to explore the
   least-populated families next cycle (`SELECTION.md` lists the redirects).
 * **Skeptics without self-censorship**: skeptics are asked for failure modes, the test
-  that would expose each, and the cheapest fix. They cannot veto; only a hard rule
+  that would expose each, and the cheapest fix, and whether every step would run on the
+  10 or so observations of the implementers' self-test. They cannot veto; only a hard rule
   violation flagged by two of three blocks a proposal. Proposers answer in the final
   spec and are told not to water the idea down.
 * **Cross-pollination after the standard tests**: only gate-passing results enter the
@@ -1058,7 +1113,8 @@ audit. Agents cannot read that directory.
   out is about a hundred rounded numbers per evaluation. You see everything: full logs of
   every run, the metrics and the arrays are in `state/algorithm_outputs/<id>/<stage>_NN/`.
   The implementers' local test shows everything to them, on synthetic data or your
-  hand-picked frames.
+  test spectra. That is why the test spectra are never evaluation spectra. Section 4.0
+  says what test spectra from the same period still allow.
 * **Add a package the agents asked for**: read `workspace/environment_requests/PENDING.md`.
   A proposal lists what it needs under `requires:`; if selected, it waits there instead
   of being implemented. Install the package in the cluster environment, in the sandbox
@@ -1360,8 +1416,9 @@ About half of the spending was waste, from two causes that are now fixed:
 * **Cache expiry during self-tests (about 54 USD).** No test frames were configured, so
   the implementers' self-test used the synthetic Sun and ran for up to 13 minutes; the
   5-minute cache expired 38 times and the whole transcript was written again each time.
-  Tool-using agents now use the 1-hour cache, and with the real test frames (section 4.0)
-  a self-test takes seconds. **Configure the test frames: this is the largest saving.**
+  Tool-using agents now use the 1-hour cache, so waiting for a self-test no longer costs
+  extra tokens; real test spectra (section 4.0) make the wait shorter and the work on the
+  orchestrator host lighter.
 
 In the debate no proposal settled in round 1 and 3 of 5 settled in round 2.
 
@@ -1572,7 +1629,8 @@ repository (about 20 minutes; `--quick` leaves out the two mock cycles): the har
 self-test, the configuration checks, the code library, the spending caps and Batches API
 records, the implementation and toolsmith phases with a fake model, how the phases record
 their work so that a stop at any moment resumes correctly, the `costs` report and the
-digest's facts, two whole mock cycles, and a mock cycle killed and resumed. `tests/README.md` lists what each covers. Run it before
+digest's facts, the implementers' self-test on real test spectra, two whole mock cycles,
+and a mock cycle killed and resumed. `tests/README.md` lists what each covers. Run it before
 and after every change to the code. The other items below were checked once, by hand, when
 the feature was built. The checks of 2026-11-22 listed there are now in `tests/swarm/`,
 except the rehearsal on the real `c001_P03`, which depended on the live state.
@@ -1649,6 +1707,17 @@ Tested here:
   `tests/run_all.sh`, its evaluation job had written into the real `workspace/results` (an
   empty `no_such_alg`), and its pre-flight check could have removed the real
   `state/cluster_check.ok`.
+* The self-test on real test spectra of 2026-12-20 (`tests/toy_check.sh`, 12 checks, on the
+  16 sample files of the development container, which are from one day; for the choice of
+  spectra the store is split into 8 days of two): one run without injected planets, also
+  for an algorithm that asks for parallel runs; nothing scored; the table of spectra cut
+  to 40 rows; by default whole days, evenly spread, until there are 10 spectra, or as many
+  as `test_spectra` in `algorithm.yaml` asks for; the warning when the output is the
+  pipeline RV plus a constant. The scratch clones of the tests now ignore the test spectra named in the
+  real swarm's `config/local.env`; before, `tests/run_all.sh` would have passed them on,
+  and the mock cycles' self-tests would have stopped for lack of a store. The core limit
+  `cycle.selftest_cores` and the new texts for the agents were checked only by the
+  offline suite.
 
 Not tested here, because this container has no API key, no `sbatch`, no apptainer and no
 complete data set:

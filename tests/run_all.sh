@@ -39,6 +39,7 @@ run phases        "$PY" tests/swarm/test_phases.py
 run reports       "$PY" tests/swarm/test_reports.py
 run harness       tests/selftest.sh
 run cluster       tests/cluster_check.sh
+run toy           tests/toy_check.sh
 if [ $quick = 0 ]; then
   run mock_cycles tests/swarm/mock_cycles.sh
   run mock_resume tests/swarm/mock_resume.sh

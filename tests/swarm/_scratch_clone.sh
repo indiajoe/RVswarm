@@ -22,6 +22,9 @@ scratch_clone() {
   # exports the real repository's RVSWARM_ROOT); nothing is written to the real swarm's directories
   unset RVSWARM_STATE_DIR RVSWARM_REDUCTION_CACHE RVSWARM_SCRATCH
   export RVSWARM_ROOT="$T"
+  # self-tests in the clone use the synthetic Sun: run_all.sh loads the real swarm's config/local.env,
+  # and the test spectra it may name (RVSWARM_TOY_DATA_DIR) have no store in the clone
+  export RVSWARM_TOY=synth
   export RVSWARM_MOCK_LLM=1 RVSWARM_SWARM_OVERLAY=tests/swarm/small_swarm.yaml
   cd "$T" || return 1
 }

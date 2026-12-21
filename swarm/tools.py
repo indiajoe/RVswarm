@@ -63,11 +63,15 @@ class Toolset:
         ]
         if self.allow_tests:
             d.append({"name": "run_tests", "description": "Run the static code audit and then your algorithm "
-                      "end-to-end on the local test data (un-injected + one injected run), exactly as "
-                      "the real harness would. The test data is either about five real NEID spectra (a smoke "
-                      "test: does the code run on real data?) or a small synthetic Sun; the report says which. "
-                      "Returns the audit result, the result report and the log tail. "
-                      "Takes a few minutes for heavy algorithms.", "input_schema": _schema({}, [])})
+                      "end-to-end on the local test data, as the real harness would. The test data is either "
+                      "real NEID spectra of the kind evaluated on the cluster (about 10, or as many as "
+                      "`test_spectra` in algorithm.yaml asks for; one run without injected planets, nothing "
+                      "scored: does the code run on real data?) or a small synthetic "
+                      "Sun (one run as it is and one with injected planets, scored); the report says which. "
+                      "Returns the audit result, the result report and the log tail. It runs on the "
+                      "orchestrator host, a small machine shared with other users: run it when the code is "
+                      "complete and after each fix, not to explore. Takes a few minutes for heavy algorithms.",
+                      "input_schema": _schema({}, [])})
         if self.library_tests is not None:
             d.append({"name": "run_library_tests", "description": "Check the code library in your writable "
                       "directory: the static code audit of every module and test file (the rules for algorithm "
@@ -157,8 +161,8 @@ class Toolset:
 
 
 def toy_fingerprint(alg_dir: Path) -> list[float] | None:
-    """The numbers the last local test run of this algorithm produced (corrected RVs of the
-    smoke test, or the headline numbers on the synthetic Sun). Used to check that a
+    """The numbers the last local test run of this algorithm produced (corrected RVs on the
+    real test spectra, or the headline numbers on the synthetic Sun). Used to check that a
     performance optimisation left the results unchanged."""
     runs = sorted((ROOT / "state" / "toy_runs" / alg_dir.name).glob("toy_*/metrics.json"))
     if not runs:

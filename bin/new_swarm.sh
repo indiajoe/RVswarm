@@ -6,8 +6,8 @@
 #
 #   NAME          short label, letters/digits only (A, B, C ...): used in SLURM job names
 #   DATA_DIR      the curated L2 spectra of THIS swarm, as seen from the compute nodes
-#   TOY_DATA_DIR  about 5 hand-picked frames on the orchestrator host for the implementers'
-#                 self-test ("" = synthetic Sun; slow and costly, see RUNBOOK 4.0)
+#   TOY_DATA_DIR  about 100 test spectra on the orchestrator host for the implementers'
+#                 self-test, from outside every evaluation set ("" = synthetic Sun, heavier; RUNBOOK 4.0)
 #   DEST          where to put it (default: next to this repository, rvswarm_NAME)
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

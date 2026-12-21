@@ -25,12 +25,16 @@ data:
   # staged file is used, and a file that cannot be read stops the ingest with an error.
   # Curate the directory by hand.
   #
-  # A handful (about 5) of hand-picked L2 frames on the ORCHESTRATOR host, used only by the
-  # implementers' `run_tests` smoke test (does the code run on real data?). Build its store
-  # with `python -m harness.ingest toy`. Empty -> a small synthetic Sun is used instead.
-  # Override: $RVSWARM_TOY_DATA_DIR
+  # About 100 real averaged spectra on the ORCHESTRATOR host, from outside every evaluation set,
+  # used only by the implementers' `run_tests` (one run without injected planets, nothing scored:
+  # does the code run on real data?). Build its store with `python -m harness.ingest toy`.
+  # Empty -> the synthetic Sun (302 epochs, two runs, scored: heavier). RUNBOOK section 4.0.
+  # Override: $RVSWARM_TOY_DATA_DIR (config/local.env)
   toy_l2_dir: ""
   toy_store_dir: data_store/toy
+  toy_test_spectra: 10       # a self-test takes whole days of the test spectra, evenly spread, until it has
+                             # this many; an algorithm whose main path needs more asks for them with
+                             # `test_spectra: N` in its algorithm.yaml (up to the whole set)
 
 partitions:
   # SEALED days are scored only in `sealed` stage runs, which are rationed (see promotion); the
@@ -97,7 +101,7 @@ residual_diagnostics:
 # in screen and full reports: digits in text are masked, numbers rounded and capped, long arrays
 # summarised (harness/sanitize.py). Sealed reports publish only the masked error text. Everything
 # is kept in full for the humans in state/algorithm_outputs/<alg>/<run>/. The local toy test
-# (synthetic data or a few hand-picked frames) shows everything.
+# (synthetic data or the humans' test spectra) shows everything.
 algorithm_outputs:
   max_metrics: 20            # ctx.metric values shown
   max_arrays: 8              # ctx.diagnostic arrays shown (as summaries)

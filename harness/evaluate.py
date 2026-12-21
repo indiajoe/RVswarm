@@ -1,7 +1,7 @@
 """Evaluate one algorithm at one stage. This is what a SLURM job runs.
 
     python -m harness.evaluate --alg <alg_id> --stage screen|full|sealed
-    python -m harness.evaluate --alg-dir path/to/dir --stage toy      # local: a few real frames, or synthetic
+    python -m harness.evaluate --alg-dir path/to/dir --stage toy      # local: the test spectra, or synthetic
 
 The algorithm is run once without hidden planets and then n times with them, each in a
 fresh process with its own private directory, which is deleted when the process ends (the
@@ -47,6 +47,7 @@ from . import audit, backends, cache, config, injection, residual_diagnostics, s
 
 # sparse like the curated real set: about one epoch every three days
 TOY_BACKEND = {"kind": "synth", "seed": 3, "n_days": 900, "obs_per_day": 1, "day_keep": 0.33}
+SMOKE_ROWS_SHOWN = 40               # rows of the test-spectra table in the report (run_tests shows 14,000 characters)
 ALG_SEED = 12345                    # ctx.seed: the same in every run, so that runs differ only by the planets
 
 
@@ -78,6 +79,10 @@ def read_manifest(alg_dir: Path, cfg: dict) -> dict:
         "hours": float(max(0.1, float(r.get("hours", 4)))),
         "parallel_runs": bool(r.get("parallel_runs", False)),
     }
+    # how many of the real test spectra the local self-test uses; nothing else depends on it
+    ts = man.get("test_spectra")
+    ok = isinstance(ts, (int, float)) and not isinstance(ts, bool) and ts >= 1 and float(ts).is_integer()
+    man["test_spectra"], man["test_spectra_invalid"] = (int(ts) if ok else None), (ts is not None and not ok)
     return man
 
 
@@ -125,6 +130,18 @@ def sealed_split(day, pcfg: dict):
         return days, np.zeros(days.size, bool), []
     chosen = np.sort(order[: int(np.argmin(miss)) + 1])
     return days, np.isin(block, chosen), [(start + b * length, start + (b + 1) * length) for b in chosen]
+
+
+def test_days(day: np.ndarray, n_want: int) -> np.ndarray:
+    """The days of the real test spectra that a self-test uses: the fewest whole days, evenly spread
+    over the test set's days (the first and the last among them), that hold at least n_want spectra;
+    all days if the set holds fewer. Chosen by date only, no quality selection."""
+    days, counts = np.unique(day, return_counts=True)
+    for k in range(1, days.size + 1):
+        pick = np.unique(np.round(np.linspace(0, days.size - 1, k)).astype(int))
+        if counts[pick].sum() >= n_want:
+            return days[pick]
+    return days
 
 
 def scored_span(be, index, score_days) -> float:
@@ -183,18 +200,34 @@ def write_report(out: Path, alg_id: str, stage: str, m: dict, man: dict, runs: l
     if m.get("status") != "ok":
         L += ["", "## Failure", "```", str(m.get("error", ""))[-3500:], "```"]
     elif m.get("smoke"):
-        L += ["", "## Smoke test on a few real NEID spectra", "",
-              f"The algorithm ran on {m['n_obs']} real, hand-picked spectra, once as they are and once with "
-              "small Doppler shifts injected. This only shows that the code runs on real data and what "
-              "it returns. There are far too few spectra to measure scatter or planet preservation; "
-              "those are measured on the cluster. A method that needs many spectra to train must still "
-              "run here without crashing (reduce its rank, or fall back, when `n_obs` is tiny).", "",
-              f"- finite outputs: {m['valid_fraction']:.2f} of observations", "",
-              "| time (d) | pipeline RV (m/s) | your corrected RV (m/s) | injected shift (m/s) | change in your output (m/s) |",
-              "|---|---|---|---|---|"]
-        L += ["| " + " | ".join(f"{x:.4f}" for x in row) + " |" for row in m["smoke_rows"]]
-        L += ["", "For a method that preserves planets, the last two columns agree, apart from whatever "
-              "the method legitimately cannot determine from so few spectra (for example a constant offset)."]
+        rows = m["smoke_rows"]
+        shown = rows if len(rows) <= SMOKE_ROWS_SHOWN else \
+            [rows[i] for i in np.linspace(0, len(rows) - 1, SMOKE_ROWS_SHOWN).astype(int)]
+        n_set, want, asked = m.get("test_set_size", m["n_obs"]), m.get("test_spectra_wanted"), m.get("test_spectra_asked")
+        why = (f"as `test_spectra: {asked}` in algorithm.yaml asks" if asked else
+               "the default; `test_spectra` in algorithm.yaml is not a whole number of at least 1"
+               if m.get("test_spectra_invalid") else "the default")
+        L += ["", "## Check on real NEID spectra", "",
+              f"The algorithm ran once, without injected planets, on {m['n_obs']} of the {n_set} real test spectra "
+              f"({m.get('n_days', '?')} days) of the same kind as the evaluation data, picked by the human "
+              "scientists. This checks only that the code runs on real data and what it returns: nothing is "
+              "scored here. Scatter and planet preservation are measured on the cluster, whose runs with "
+              "injected planets give the same code the same kind of spectra with Doppler-shifted wavelengths.", ""]
+        if want:
+            L += [f"The test takes whole observing days, evenly spread over the test set, until it has at least "
+                  f"{want} spectra ({why}). If your code takes another path with this few observations (a "
+                  "minimum number of epochs, a fallback), the path the cluster runs was not tested here: set "
+                  f"`test_spectra` in algorithm.yaml to the smallest number that runs it (at most {n_set}; "
+                  "interface section 7).", ""]
+        if m.get("equals_pipeline"):
+            L += ["**Your corrected RVs are the pipeline RVs plus a constant**, as a fallback would return. If "
+                  "that is what happened, your method's main path did not run in this test.", ""]
+        L += [f"- finite outputs: {m['valid_fraction']:.2f} of observations (the cluster's gate needs at least "
+              f"{g['min_valid_fraction']})", "",
+              "| time (d) | pipeline RV (m/s) | your corrected RV (m/s) |", "|---|---|---|"]
+        L += ["| " + " | ".join(f"{x:.4f}" for x in row[:3]) + " |" for row in shown]
+        if len(shown) < len(rows):
+            L += ["", f"{len(shown)} of the {len(rows)} spectra are shown, evenly spaced in time."]
     elif m.get("injection_skipped"):
         L += [f"- observations scored: {m['n_obs']} on {m['n_days']} days "
               f"(baseline {m['baseline_days']:.0f} d)", "",
@@ -346,7 +379,10 @@ def evaluate(alg_id: str, stage: str, alg_dir: Path | None = None, out_root: Pat
     if stage == "toy":
         toy_dir = cfg["data"].get("toy_l2_dir")
         if backend_spec is None and toy_dir and os.environ.get("RVSWARM_TOY") != "synth":
-            # a handful of real, hand-picked frames: does the code run on real data?
+            # The humans' test spectra: does the code run on real data? One run without injected
+            # planets and no score. The cluster's injected runs give the same code the same kind of
+            # spectra with scaled wavelengths, so a second run here would only double the work of
+            # the orchestrator host (a cluster submit node).
             if not (Path(cfg["data"]["toy_store_dir"]) / "manifest.json").exists():
                 return finish({"status": "no_toy_store", "gate_pass": False, "error":
                                "HARNESS CONFIGURATION (not an algorithm fault): data.toy_l2_dir is set "
@@ -354,7 +390,7 @@ def evaluate(alg_id: str, stage: str, alg_dir: Path | None = None, out_root: Pat
             backend_spec = {"kind": "store", "store_dir": cfg["data"]["toy_store_dir"], "l2_dir": toy_dir}
             smoke = True
         backend_spec = backend_spec or TOY_BACKEND
-        stage_cfg = {"n_injections": 1}
+        stage_cfg = {"n_injections": 0 if smoke else 1}
         hours = min(res["hours"], 0.5)
         # Several implementers test at once on the orchestrator host: give each run a share
         # of its cores (RVSWARM_TOY_CPUS, set by the orchestrator), not what the cluster grants.
@@ -371,6 +407,11 @@ def evaluate(alg_id: str, stage: str, alg_dir: Path | None = None, out_root: Pat
     be = backends.open_backend(backend_spec)
     if stage == "toy":
         index = np.argsort(be.time, kind="stable")
+        if smoke:       # a few of the test spectra, more if the algorithm asks (ALGORITHM_INTERFACE.md section 7)
+            want = man["test_spectra"] or int(cfg["data"]["toy_test_spectra"])
+            index = index[np.isin(be.day[index], test_days(be.day, want))]
+            meta.update(test_set_size=int(be.time.size), test_spectra_wanted=want,
+                        test_spectra_asked=man["test_spectra"], test_spectra_invalid=man["test_spectra_invalid"])
         score_days = None
     else:
         index, score_days = partition(be, cfg, stage)
@@ -396,7 +437,7 @@ def evaluate(alg_id: str, stage: str, alg_dir: Path | None = None, out_root: Pat
     # The un-injected run goes first, alone, on all granted cores. The injected runs follow,
     # concurrently if the algorithm asked for that (then each of the two phases gets half
     # of the wall time).
-    par = (n_runs - 1) if (res["parallel_runs"] and res["gpus"] == 0) else 1
+    par = max(1, n_runs - 1) if (res["parallel_runs"] and res["gpus"] == 0) else 1
     timeout = hours * 3600 / (2 if par > 1 else n_runs)
     budget = int(timeout * 0.9)                 # ctx.time_budget_s: the same in every run of an evaluation
     py = sys.executable
@@ -639,18 +680,15 @@ def evaluate(alg_id: str, stage: str, alg_dir: Path | None = None, out_root: Pat
         skipped["residual_diagnostics"] = rd
         result = finish(skipped)
     elif smoke:
-        # Too few spectra for any statistic: report only whether the code ran and what it returned.
-        c0, r1 = runs[0]["rv_clean"], runs[1]
-        m = {"smoke": True, "n_obs": int(index.size), "gate_pass": True, "gate_reasons": [],
-             "valid_fraction": float(np.isfinite(c0).mean()),
-             "smoke_rows": [[float(x) for x in row] for row in zip(
-                 t - t0, be.rv[index], c0,
-                 plans[1]["truth"], (r1["rv_clean"] - c0) if r1["status"] == "ok" else np.full(index.size, np.nan))]}
-        if r1["status"] != "ok":
-            m.update(status="run_failed", gate_pass=False,
-                     error="the run with injected planets failed:\n" + public(r1["error"])[-3000:])
-        elif not np.isfinite(c0).any():
+        # The test spectra: only whether the code ran and what it returned; no statistic.
+        c0 = runs[0]["rv_clean"]
+        m = {"smoke": True, "n_obs": int(index.size), "n_days": int(np.unique(be.day[index]).size),
+             "gate_pass": True, "gate_reasons": [], "valid_fraction": float(np.isfinite(c0).mean()),
+             "smoke_rows": [[float(x) for x in row] for row in zip(t - t0, be.rv[index], c0)]}
+        if not np.isfinite(c0).any():
             m.update(gate_pass=False, gate_reasons=["no finite output"])
+        d = c0 - be.rv[index]                    # the usual fallback returns the pipeline RV (minus its mean)
+        m["equals_pipeline"] = bool(np.isfinite(d).sum() >= 2 and np.ptp(d[np.isfinite(d)]) < 1e-6)
         m["algorithm_metrics"] = runs[0]["metrics"]
         result = finish(m)
     else:
