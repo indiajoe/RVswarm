@@ -386,11 +386,15 @@ def check_container(R: Report, cfg: dict, store_ok: bool) -> None:
             if user and os.path.isdir(d):
                 hide(label, first_file(Path(d), [config.ROOT] + bound, 1000))
         hide("another run's directory", other / "out.npz")
+        toy = cfg["data"].get("toy_l2_dir")      # the implementers' test spectra: never in an evaluation
+        if toy and os.path.isdir(toy):
+            hide("the test spectra", first_file(Path(toy), [], 300))
+        hide("the test spectra's store", Path(cfg["data"]["toy_store_dir"]) / "manifest.json")
         spec = {"packages": packages, "native": native, "scratch": str(run / "scratch"), "hidden": hidden,
                 "store_dir": store if store_ok else "", "l2_dir": l2,
                 "gpu": bool(os.environ.get("CUDA_VISIBLE_DEVICES"))}
         (run / "spec.json").write_text(json.dumps(spec))
-        env = evaluate.run_env(run, snap, 1)
+        env = evaluate.run_env(run, snap, 1, (store, l2))      # the data an evaluation sees
         full = evaluate.sandbox_prefix(env) + [sys.executable, "-m", "harness.cluster_check", "--probe",
                                               str(run / "spec.json"), str(run / "report.json")]
         try:

@@ -37,11 +37,26 @@ ok=1
 for want in "apptainer exec --containall --no-mount bind-paths --net --network none " \
             ' --workdir $RVSWARM_RUN_WORK ' ' --env PYTHONPATH=$PYTHONPATH ' ' --env OMP_NUM_THREADS=$OMP_NUM_THREADS ' \
             ' --bind $RVSWARM_RUN_WORK:$RVSWARM_RUN_WORK ' ' --bind $RVSWARM_RUN_SNAP:$RVSWARM_RUN_SNAP:ro ' \
-            " --bind $T/data_store/fake:$T/data_store/fake:ro " " --bind $F/l2:$F/l2:ro " " $F/image.sif"; do
+            ' --bind $RVSWARM_RUN_STORE:$RVSWARM_RUN_STORE:ro ' ' --bind $RVSWARM_RUN_L2:$RVSWARM_RUN_L2:ro ' \
+            " $F/image.sif"; do
   case "$c" in *"$want"*) ;; *) ok=0; echo "  missing: [$want] in [$c]";; esac
 done
-case "$c" in *" --nv "*) ok=0;; esac
-check "container command built from the image: contained, no site mounts, no network, data read-only" $((1 - ok))
+case "$c" in *" --nv "*|*"data_store/fake"*|*"$F/l2"*) ok=0;; esac
+check "container command built from the image: contained, no site mounts, no network, only the run's data, read-only" $((1 - ok))
+r=$(C="$c" .venv/bin/python - <<'PY'
+import os, tempfile
+from pathlib import Path
+os.environ["RVSWARM_SANDBOX_CMD"] = os.environ["C"]
+from harness import evaluate
+run = Path(tempfile.mkdtemp())
+a = evaluate.sandbox_prefix(evaluate.run_env(run, Path("/s"), 1, ("/d/toy_store", "/d/toy_l2")))
+b = evaluate.sandbox_prefix(evaluate.run_env(run, Path("/s"), 1))
+print("/d/toy_store:/d/toy_store:ro" in a and "/d/toy_l2:/d/toy_l2:ro" in a
+      and f"{run}/no_store:{run}/no_store:ro" in b and f"{run}/no_l2:{run}/no_l2:ro" in b
+      and (run / "no_store").is_dir() and (run / "no_l2").is_dir())
+PY
+)
+check "each run's container shows its own store and L2 files, a run without them two empty directories" $([ "$r" = True ]; echo $?)
 c=$(PATH="$F/bin:$PATH" CUDA_VISIBLE_DEVICES=0 RVSWARM_SANDBOX_IMAGE="$F/image.sif" cmd)
 case "$c" in *" --nv --env CUDA_VISIBLE_DEVICES=0 "*) r=0;; *) r=1;; esac
 check "a GPU job adds --nv and its CUDA_VISIBLE_DEVICES" $r
@@ -55,7 +70,7 @@ import os
 from pathlib import Path
 os.environ["RVSWARM_SANDBOX_CMD"] = "wrap --bind $RVSWARM_RUN_WORK:$RVSWARM_RUN_WORK:ro --env N=$OMP_NUM_THREADS"
 from harness import evaluate
-print(evaluate.sandbox_prefix(evaluate.run_env(Path("/r"), Path("/s"), 3)) == ["wrap", "--bind", "/r:/r:ro", "--env", "N=3"])
+print(evaluate.sandbox_prefix(evaluate.run_env(Path("/r"), Path("/s"), 3, ("/st", "/l2"))) == ["wrap", "--bind", "/r:/r:ro", "--env", "N=3"])
 PY
 )
 check "the harness fills in the run's directories and thread count" $([ "$r" = True ]; echo $?)
@@ -64,11 +79,12 @@ check "the harness fills in the run's directories and thread count" $([ "$r" = T
 out=$(bin/check_cluster.sh 2>&1); rc=$?
 check "no container: the check fails" $([ $rc = 1 ] && grep -q "^FAIL  container  none" <<<"$out"; echo $?)
 echo stale > state/cluster_check.ok
-out=$(RVSWARM_SANDBOX_CMD=env bin/check_cluster.sh 2>&1); rc=$?
-r=1; [ $rc = 1 ] && grep -q "^FAIL  container  CAN SEE .*secrets/.*another run's directory" <<<"$out" \
+mkdir -p "$F/toy" && touch "$F/toy/neidL2_20240103T120000.fits"
+out=$(RVSWARM_SANDBOX_CMD=env RVSWARM_TOY_DATA_DIR="$F/toy" bin/check_cluster.sh 2>&1); rc=$?
+r=1; [ $rc = 1 ] && grep -q "^FAIL  container  CAN SEE .*secrets/.*another run's directory, the test spectra" <<<"$out" \
   && grep -q "^FAIL  container  sees the job's environment" <<<"$out" \
   && grep -q "^OK    container  builds and loads native code: C" <<<"$out" && r=0
-check "a container that hides nothing: the check fails and says what is visible; C code builds" $r
+check "a container that hides nothing: the check fails and says what is visible (also the test spectra); C code builds" $r
 [ $r = 0 ] || echo "$out" | sed 's/^/    /'
 check "a failed check removes the record of an earlier pass" $([ ! -e state/cluster_check.ok ]; echo $?)
 L=$(mktemp -d "$TMPDIR/rvswarm_l2links_XXXXXX"); ln -s "$F/l2/neidL2_20240101T120000.fits" "$L/"

@@ -445,7 +445,8 @@ that an algorithm will run on the cluster. Give it real spectra:
   of them is in it, because no later spectra were at hand. That is acceptable. To use such values on the
   cluster, an algorithm would have to carry dated numbers in its code. The rules forbid
   this, the self-test rewards nothing (it scores nothing), and the code review would show
-  it. When later spectra are at hand, stage them, change `_TOY` in `config/local.env` and
+  it. Nor can an algorithm read them during an evaluation: the container shows each run
+  only its own data (section 10.3). When later spectra are at hand, stage them, change `_TOY` in `config/local.env` and
   rebuild the store. Shuffling or shifting the time stamps of the files would not hide
   the dates: other header values still hold them, and each spectrum's barycentric velocity
   gives the time of year. It would also make the self-test see a time series unlike the
@@ -540,7 +541,8 @@ It prints one line per finding (OK, WARN or FAIL) and checks:
   it. The process must run its Python, import numpy, scipy and astropy, build and load C code
   the way `ctx.native_library` does, and read the store and an L2 spectrum. It must NOT see
   the rest of the repository (`secrets/`, `state/`, `workspace/`, `config/`), the directories
-  around it, your home, work and scratch directories, the other run's directory, or the job's
+  around it, your home, work and scratch directories, the other run's directory, the test
+  spectra of the implementers' self-test and their store (section 4.0), or the job's
   environment. Packages of `audit.allowed_imports` that do not import, and native languages
   of `audit.native.languages` that do not build, are warnings, unless an algorithm already
   uses the language. A reachable network is a warning.
@@ -1294,8 +1296,8 @@ boundary is the container: `harness.evaluate` refuses real-data stages unless
 
 The wrapper must give the algorithm process: the `harness/` package (read-only), its
 code snapshot (read-only), its own run directory `$RVSWARM_RUN_WORK` (writable; one per
-process, never the directory above it), the store and the L2
-data (read-only), the Python environment, a GPU if requested -- and nothing else: no
+process, never the directory above it), the store and the L2 data of its own run
+(read-only), the Python environment, a GPU if requested -- and nothing else: no
 `secrets/`, no `state/`, no `workspace/`, no home directory, no network.
 
 **The image.** Roar cannot build container images (that needs root), but it can pull them.
@@ -1318,7 +1320,8 @@ apptainer exec --containall --no-mount bind-paths --net --network none \
   --env OMP_NUM_THREADS=$OMP_NUM_THREADS --env MKL_NUM_THREADS=... --env OPENBLAS_NUM_THREADS=... \
   --bind $RVSWARM_HARNESS_DIR:$RVSWARM_HARNESS_DIR:ro --bind $RVSWARM_RUN_SNAP:$RVSWARM_RUN_SNAP:ro \
   --bind $RVSWARM_RUN_WORK:$RVSWARM_RUN_WORK \
-  --bind <conda environment>:<same>:ro --bind <store>:<same>:ro --bind <L2 directory>:<same>:ro \
+  --bind <conda environment>:<same>:ro \
+  --bind $RVSWARM_RUN_STORE:$RVSWARM_RUN_STORE:ro --bind $RVSWARM_RUN_L2:$RVSWARM_RUN_L2:ro \
   <image>
 ```
 
@@ -1334,6 +1337,11 @@ apptainer exec --containall --no-mount bind-paths --net --network none \
   `bin/check_cluster.sh` cannot start the container and says so; then set
   `RVSWARM_SANDBOX_NET=""` in `config/local.env` and rely on the compute nodes' own policy.
 * A job with a GPU adds `--nv` and its `CUDA_VISIBLE_DEVICES`.
+* `$RVSWARM_RUN_STORE`, `$RVSWARM_RUN_L2`: the store and the L2 directory of the data the
+  process works on. In an evaluation these are the curated set, and in the implementers'
+  self-test the test spectra (section 4.0). A run on the synthetic Sun gets two empty
+  directories in its run directory. So an evaluation never sees the test spectra, and a
+  self-test never sees the evaluation data.
 * The harness fills in the `$` names for every process. With `RVSWARM_SANDBOX_IMAGE=""` you
   can instead set a command of your own as `RVSWARM_SANDBOX_CMD` in `config/local.env`.
 
@@ -1718,6 +1726,15 @@ Tested here:
   and the mock cycles' self-tests would have stopped for lack of a store. The core limit
   `cycle.selftest_cores` and the new texts for the agents were checked only by the
   offline suite.
+* The container shows each run only its own data (2026-12-21). Before, the command built
+  by `config/cluster.env` named the curated store and L2 directory. A self-test on the test
+  spectra in a container would have found neither its store nor its files. Every
+  evaluation could also have been given the test spectra, had they been added the same
+  way. Checked offline only: `tests/toy_check.sh` (now 13 checks) runs a self-test in a
+  recording stand-in for the container. `tests/cluster_check.sh` (now 17) checks the command
+  and that the pre-flight check names the test spectra among what a container must not
+  see. Not yet run with apptainer on Roar: the first `bin/check_cluster.sh` after this
+  change is the test.
 
 Not tested here, because this container has no API key, no `sbatch`, no apptainer and no
 complete data set:

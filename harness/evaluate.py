@@ -86,12 +86,21 @@ def read_manifest(alg_dir: Path, cfg: dict) -> dict:
     return man
 
 
-def run_env(run_dir: Path, snap: Path, cpus: int) -> dict:
-    """Environment of one algorithm process; the container command is filled in from it."""
+def run_env(run_dir: Path, snap: Path, cpus: int, data: tuple = (None, None)) -> dict:
+    """Environment of one algorithm process; the container command is filled in from it. data: the
+    store and the L2 directory of this run, the only data the container shows (config/cluster.env).
+    A run without them (the synthetic Sun) gets an empty directory in its run directory for each."""
+    shown = []
+    for name, d in zip(("no_store", "no_l2"), data):
+        if not d:
+            d = run_dir / name
+            d.mkdir(exist_ok=True)
+        shown.append(str(d))
     return dict(os.environ, PYTHONPATH=str(config.ROOT), OMP_NUM_THREADS=str(cpus),
                 MKL_NUM_THREADS=str(cpus), OPENBLAS_NUM_THREADS=str(cpus),
                 RVSWARM_RUN_WORK=str(run_dir), RVSWARM_RUN_SNAP=str(snap),
-                RVSWARM_HARNESS_DIR=str(config.ROOT / "harness"))
+                RVSWARM_HARNESS_DIR=str(config.ROOT / "harness"),
+                RVSWARM_RUN_STORE=shown[0], RVSWARM_RUN_L2=shown[1])
 
 
 def sandbox_prefix(env: dict) -> list[str]:
@@ -405,6 +414,9 @@ def evaluate(alg_id: str, stage: str, alg_dir: Path | None = None, out_root: Pat
         stage_cfg = cfg["stages"][stage]
         hours = stage_hours(res, cfg, stage)
     be = backends.open_backend(backend_spec)
+    # the only data the container shows (run_env): this run's store and L2 files, so an evaluation
+    # never sees the test spectra, nor a self-test the evaluation data
+    data_dirs = (str(be.store), str(be.l2_dir)) if isinstance(be, backends.StoreBackend) else (None, None)
     if stage == "toy":
         index = np.argsort(be.time, kind="stable")
         if smoke:       # a few of the test spectra, more if the algorithm asks (ALGORITHM_INTERFACE.md section 7)
@@ -495,7 +507,7 @@ def evaluate(alg_id: str, stage: str, alg_dir: Path | None = None, out_root: Pat
                "--gpu", str(res["gpus"]), "--time-budget-s", str(int(budget_s))]
         if products is not None:
             cmd += ["--products", str(products)]
-        env = run_env(d, snap, cpus)
+        env = run_env(d, snap, cpus, data_dirs)
         cmd = sandbox_prefix(env) + cmd
         t1, status = time.time(), "ok"
         with open(log, "a") as fh:

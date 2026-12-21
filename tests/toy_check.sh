@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # The implementers' self-test (`harness.evaluate --stage toy`) on the humans' real test spectra: one
 # run without injected planets, nothing scored, a report of bounded length, on a few whole days of the
-# test set (more if algorithm.yaml asks for them). And the scratch clones of
+# test set (more if algorithm.yaml asks for them); in a container, shown those spectra and nothing of
+# the evaluation data. And the scratch clones of
 # the tests ignore the test spectra that the real swarm's config/local.env names. The checks on real
 # spectra use the sample files of the development container (data.l2_dir in config/harness.yaml) and
 # are skipped where those are missing.
@@ -96,6 +97,20 @@ EOF
       && bin/py.sh -c "import json,sys; d=json.load(open(sys.argv[1])); sys.exit(0 if d['n_obs'] == 10 and d['test_spectra_invalid'] else 1)" \
         "$T/out_askbad/toy_01/metrics.json" > /dev/null 2>&1 \
       && grep -q "is not a whole number of at least 1" "$T/out_askbad/toy_01/report.md"; echo $?)
+
+  # In a container (config/cluster.env) a self-test is shown the test spectra and their store, and
+  # nothing of the evaluation data. The container here records what it is told to show and runs the
+  # process as it is. Before, the command showed only the evaluation data: the store and files named
+  # by NEID_DATA_DIR and RVSWARM_STORE, which a self-test does not read.
+  printf '#!/bin/sh\nwhile [ "$1" != "--" ]; do echo "$1" >> "%s/shown"; shift; done\nshift\nexec "$@"\n' "$T" > "$T/box"
+  chmod +x "$T/box"
+  cp -r baselines/baseline_pipeline "$T/boxed"
+  RVSWARM_SANDBOX_CMD="$T/box "'--bind $RVSWARM_RUN_STORE:$RVSWARM_RUN_STORE:ro --bind $RVSWARM_RUN_L2:$RVSWARM_RUN_L2:ro --' \
+    NEID_DATA_DIR=/evaluation/l2 RVSWARM_STORE=/evaluation/store self_test boxed
+  check "test spectra in a container: it shows the self-test their store and files, nothing of the evaluation data" \
+    $([ "$(py_true "$T/out_boxed/toy_01/metrics.json" "d['status'] == 'ok' and d['sandboxed'] is True")" = 0 ] \
+      && grep -qx -- "$T/data_store/toy:$T/data_store/toy:ro" "$T/shown" && grep -qx -- "$L2:$L2:ro" "$T/shown" \
+      && ! grep -q -e evaluation -e '\$' "$T/shown"; echo $?)
 else
   echo "skip  the checks on real test spectra: no sample files in '${L2}' (data.l2_dir of config/harness.yaml)"
 fi

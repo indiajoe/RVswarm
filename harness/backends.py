@@ -35,7 +35,7 @@ class StoreBackend:
         self.ccf_start, self.ccf_step = z["ccf_start"], z["ccf_step"]
         self._relpath, self._row = z["relpath"], z["row"]
         hint = self.store / "l2_dir"
-        self._l2_dir = Path(l2_dir or (hint.read_text().strip() if hint.exists() else "."))
+        self.l2_dir = Path(l2_dir or (hint.read_text().strip() if hint.exists() else "."))
         self._cache: OrderedDict[int, np.ndarray] = OrderedDict()
         self._cache_days = ccf_cache_days
         self._lock = threading.Lock()
@@ -63,7 +63,7 @@ class StoreBackend:
         return out
 
     def spectrum(self, i: int, orders=None) -> dict:
-        sp = l2io.read_spectrum(self._l2_dir / str(self._relpath[i]), orders)
+        sp = l2io.read_spectrum(self.l2_dir / str(self._relpath[i]), orders)
         sp["ssb_z"] = self.ssbz[i] if orders is None else self.ssbz[i][np.asarray(orders, int)]
         return sp
 
