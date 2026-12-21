@@ -30,7 +30,7 @@ budget:
   # what the account holds, with auto-reload off. (usd_per_month counts calendar months.)
   usd_per_cycle: 200
   usd_per_month: 420
-  usd_total: 420
+  usd_total: 560
 
 api:
   use_batches: true

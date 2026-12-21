@@ -773,6 +773,23 @@ What to compare:
 
 Five implementations of different ideas vary a lot in cost, so read the comparison as rough.
 
+**Cycle 3 with the same overlay** (started 2026-12-21). Trial 3 ended at 349.70 USD in all,
+145.38 of it for cycle 2. Its five algorithms were evaluated first, through
+`bin/watch_evals.sh`. Then `usd_total` in `config/trial3.yaml` was raised from 420 to 560,
+since a cycle of this size costs about 150 to 170 USD. The monthly limit of 420 stays, as it
+counts calendar months. Start the cycle only once the watcher has finished:
+`bin/swarm.sh run` starts a cycle at once, and only `loop` waits for evaluations (section
+6.2). A cycle started earlier sees neither the results nor the post-mortems of the previous
+cycle's algorithms. Its self-tests run on the test spectra (section 4.0), so first check that
+the orchestrator sees them:
+
+```bash
+export RVSWARM_SWARM_OVERLAY=config/trial3.yaml
+bin/py.sh -c 'import os; print(os.environ["RVSWARM_TOY_DATA_DIR"])'   # the test spectra, not empty
+bin/swarm.sh status          # cycle 3, limits of 200 / 420 / 560, no tickets queued or submitted
+bin/swarm.sh run 2>&1 | tee -a state/trial.log
+```
+
 ### 6.1 Dry run without spending anything
 
 ```bash
