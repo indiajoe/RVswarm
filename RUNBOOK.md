@@ -1103,6 +1103,25 @@ get a full, diffable history of what the collaboration thought and tried.
 The injected planets of every evaluation are recorded in `state/truth/` for your
 audit. Agents cannot read that directory.
 
+### 8.1 The progress page
+
+`RV-Swarm Progress` (https://claude.ai/artifact/FNE7fLUbngtJ1sckfaqhd6, the trial swarm's) is
+a private dashboard on claude.ai for the humans. It shows which approach families each
+cycle tried and how far each idea got, effective RMS by cycle against the pipeline, the
+best reference algorithm and the goal, planet transfer per period band, API spending per
+cycle, and a table of every proposal, baseline and canary. It reads five tables that
+`swarm/progress.py` exports from the registry, the result files, the ledger and
+`config/harness.yaml`:
+
+```bash
+bin/py.sh -m swarm.progress --out /dev/shm/rvswarm_progress    # anywhere but workspace/
+```
+
+The page does not update itself. After each cycle, ask Claude to update RV-Swarm
+Progress: it runs the export and uploads the five files to the page. Each swarm needs a
+page of its own. The page holds sealed-stage results, so share it only with people and
+never paste its numbers into the swarm.
+
 ## 9. Steering it as a human
 
 * **Suggest an idea**: drop `workspace/human_suggestions/my_idea.md`. Moderators see
@@ -1764,6 +1783,13 @@ Tested here:
   see. On Roar, `bin/check_cluster.sh` passed with apptainer on 2026-12-21: the container
   read the curated store and L2 files and could not see the test spectra or their store.
   A self-test inside the container has not yet run on Roar.
+* The progress page (2026-12-21, section 8.1). `swarm/progress.py` exported the trial
+  swarm's tables: 27 algorithms, 125 period-band rows, and spending per cycle that matches
+  the ledger (204.33 and 145.38 USD). `tests/swarm/test_reports.py` checks it ten ways:
+  outcomes against the promotion thresholds, costs, bands, steered slots and facts, plain
+  JSON, no reads of `secrets/` or `state/truth/`, and no writes into `workspace/`. The
+  dashboard's own check found overlapping labels in the effective-RMS chart; after the fix
+  it passed.
 
 Not tested here, because this container has no API key, no `sbatch`, no apptainer and no
 complete data set:

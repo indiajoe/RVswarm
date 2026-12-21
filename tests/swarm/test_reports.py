@@ -3,6 +3,9 @@
     rounds, and tells apart two runs in one cycle (one of them continuing a set-aside version);
   * the digest's facts count the evaluation tickets of the hand-written baselines and canaries apart
     from those of the swarm's own algorithms (trial 2's digest saw 12 tickets for 5 algorithms).
+  * swarm/progress.py exports the five tables of the humans' progress page: each algorithm's outcome
+    against the promotion thresholds, API costs, period bands, steered slots and facts, as plain JSON,
+    without reading secrets/ or state/truth/, and never into workspace/.
 The swarm is a scratch copy: RVSWARM_ROOT points at it before anything from swarm/ is imported, so
 every path the swarm computes lies inside it."""
 from _common import REPO, SMALL_SWARM, check, finish, setup
@@ -102,5 +105,129 @@ check("digest: queued tickets split into the swarm's algorithms and the baseline
       "canaries), 1 running" in facts, [line for line in facts.splitlines() if "tickets" in line])
 check("digest: written from the model's text", (C.WORKSPACE / "digests" / "c001_DIGEST.md").read_text()
       == "# Digest, cycle 1\n\ndigest text\n")
+
+print("--- the progress tables for the humans' dashboard (swarm/progress.py)")
+from swarm import progress as P       # noqa: E402
+
+
+def res(raw, eff, transfer=1.0, gate=True, run=None, reasons=()):
+    r = {"status": "ok", "rms_raw_daily": raw, "rms_null_daily": eff * min(1.0, transfer), "min_transfer": transfer,
+         "effective_rms": eff, "gate_pass": gate, "gate_reasons": list(reasons)}
+    if run:
+        r["run_dir"] = run
+    return r
+
+
+def idea(cycle, family, status, **stages):
+    return {"kind": "idea", "cycle": cycle, "family": family, "slot": "P00", "selected": status != "not_selected",
+            "status": status, "title": "an idea", "results": stages}
+
+
+reg = {"families": {"F01": {"name": "one", "description": "d1", "origin": "seed"},
+                    "F02": {"name": "two", "description": "d2", "origin": "seed"}},
+       "redirects": {"P09": {"family": "F02", "from_family": "F01", "cycle": 3}},
+       "proposals": {
+           "baseline_pipeline": {"kind": "reference", "cycle": 0, "selected": True, "status": "evaluated:full",
+                                 "title": "pipeline", "results": {"screen": res(2.0, 2.0, run="screen_01"),
+                                                                  "full": res(2.0, 2.0, run="full_01")}},
+           "canary_constant": {"kind": "reference", "cycle": 0, "selected": True, "status": "evaluated:screen",
+                               "title": "canary", "results": {"screen": res(2.0, float("inf"), 0.0, gate=False)}},
+           "c001_P01": idea(1, "F01", "not_selected"),
+           "c001_P02": idea(1, "F01", "evaluated:screen", screen=res(2.0, 1.2, 0.6, gate=False,
+                                                                     reasons=["planet amplitude transfer outside"])),
+           "c001_P03": idea(1, "F02", "evaluated:screen", screen=res(2.0, 1.95, gate=False,
+                                                                     reasons=["pre-check: corrected scatter is 0.975"])),
+           "c001_P04": idea(1, "F02", "evaluated:screen", screen=res(2.0, 1.92)),             # 0.96: stops
+           "c001_P09": idea(1, "F02", "queued:full", screen=res(2.0, 1.9)),                   # 0.95: promoted
+           "c001_P05": idea(1, "F02", "evaluated:full", screen=res(2.0, 1.4), full=res(2.0, 1.4, 0.9, run="full_01")),
+           "c001_P06": idea(1, "F01", "evaluated:full", screen=res(2.0, 1.1), full=res(2.0, 1.1)),   # 0.55
+           "c001_P07": idea(1, "F01", "evaluated:sealed", screen=res(2.0, 1.0), full=res(2.0, 1.0),
+                            sealed=res(2.5, 1.2)),
+           "c002_P01": idea(2, "F01", "queued:screen"),
+           "c002_P02": idea(2, "F02", "implementation_failed"),
+           "c002_P03": idea(2, "F02", "specified")}}
+(C.WORKSPACE / "registry").mkdir(parents=True, exist_ok=True)
+(C.WORKSPACE / "registry" / "registry.json").write_text(json.dumps(reg))     # Infinity, as the registry writes it
+for alg, run, m in (("baseline_pipeline", "full_01", {"n_obs": 40, "n_days": 30}),
+                    ("c001_P05", "full_01", {"bands": {"0": {"band_days": [2, 6], "transfer": [0.95, 1.1],
+                                                             "quadrature": [0.01, -0.02]},
+                                                       "1": {"band_days": [6, 15], "transfer": [0.7, 0.9],
+                                                             "quadrature": [0.0, 0.0]}}})):
+    (C.WORKSPACE / "results" / alg / run).mkdir(parents=True, exist_ok=True)
+    (C.WORKSPACE / "results" / alg / run / "metrics.json").write_text(json.dumps(m))
+prog = [(1, "propose", "c001_propose:c001_P05", 1.0), (1, "critique", "c001_critique_r1:c001_P05@skeptic_phy", 0.5),
+        (1, "implement", "c001_fix:c001_P05#0#t3", 2.0), (1, "review", "c001_review:c001_P05#0", 0.25),
+        (2, "postmortem", "c002_postmortem:c001_P05__full", 0.3), (2, "digest", "c002_digest", 0.01)]
+(C.STATE / "ledger.jsonl").write_text("".join(json.dumps({"t": f"2026-12-0{c}T10:00:00", "cycle": c, "role": r, "tag": t,
+                                                         "usd": u}) + "\n" for c, r, t, u in prog))
+(C.STATE / "swarm_state.json").write_text(json.dumps({"cycle": 3, "done": ["sync_results"], "last_finished": 1.8e9}))
+for d in (tmp / "secrets", C.STATE / "truth"):        # never read: unreadable for this run
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "x.json").write_text("{}")
+    d.chmod(0)
+try:
+    counts = P.write(tmp / "progress")
+    error = None
+except Exception as e:                                # noqa: BLE001
+    counts, error = {}, e
+finally:
+    for d in (tmp / "secrets", C.STATE / "truth"):
+        d.chmod(0o755)
+check("progress: exports with secrets/ and state/truth/ unreadable", error is None and counts.get("algorithms") == 13,
+      (error, counts))
+
+
+def strict(text):
+    return json.loads(text, parse_constant=lambda c: (_ for _ in ()).throw(ValueError(f"{c} is not JSON")))
+
+
+tables = {}
+for name in ("algorithms", "bands", "families", "spend", "facts"):
+    try:
+        tables[name] = strict((tmp / "progress" / f"{name}.json").read_text())
+    except (OSError, ValueError) as e:
+        tables[name] = {"rows": [], "meta": [], "error": str(e)}
+check("progress: five tables of plain JSON (no NaN or Infinity), each with rows and the exporter's code",
+      all(t.get("rows") and any(m.get("type") == "code" and "def build" in m.get("value", "") for m in t.get("meta", []))
+          for t in tables.values()), {n: t.get("error") for n, t in tables.items()})
+alg = {r["id"]: r for r in tables["algorithms"]["rows"]}
+expected = {"baseline_pipeline": "Reference, gate passed at full", "canary_constant": "Canary caught",
+            "c001_P01": "Not selected", "c001_P02": "Failed planet gate at screen",
+            "c001_P03": "Stopped at screen (pre-check)", "c001_P04": "Stopped at screen", "c001_P09": "Promoted to full",
+            "c001_P05": "Stopped at full", "c001_P06": "Promoted to sealed", "c001_P07": "Passed sealed",
+            "c002_P01": "Waiting for screen evaluation", "c002_P02": "Implementation failed",
+            "c002_P03": "Being implemented"}
+got = {k: v["outcome"] for k, v in alg.items()}
+check("progress: each outcome follows the furthest stage, its gate and the promotion thresholds (<= 0.95, <= 0.60)",
+      got == expected, {k: (got.get(k), v) for k, v in expected.items() if got.get(k) != v})
+p5 = alg.get("c001_P05", {})
+check("progress: a stage's figures, the furthest development stage and an infinite effective RMS as null",
+      p5.get("dev_stage") == "full" and abs((p5.get("dev_ratio") or 0) - 0.7) < 1e-9 and p5.get("full_transfer") == 0.9
+      and alg.get("canary_constant", {}).get("screen_eff", 0) is None and alg.get("c001_P07", {}).get("sealed_gate") == "pass",
+      {k: p5.get(k) for k in ("dev_stage", "dev_ratio", "full_transfer")})
+check("progress: API cost per proposal (debate, skeptics included) and per implementation; a post-mortem is neither",
+      p5.get("idea_usd") == 1.5 and p5.get("build_usd") == 2.25 and alg.get("c001_P01", {}).get("idea_usd") is None,
+      {k: p5.get(k) for k in ("idea_usd", "build_usd")})
+spend = {(r["cycle"], r["work"]): r["usd"] for r in tables["spend"]["rows"]}
+check("progress: spending per cycle and kind of work",
+      spend == {(1, "Debate"): 1.5, (1, "Implementation"): 2.25, (2, "Learning"): 0.3, (2, "Other"): 0.01}, spend)
+bands = {(r["id"], r["band"]): (r["transfer_worst"], r["within_gate"]) for r in tables["bands"]["rows"]}
+check("progress: per band the transfer furthest from 1, and whether the band passes the gate",
+      bands == {("c001_P05", "2–6 d"): (1.1, True), ("c001_P05", "6–15 d"): (0.7, False)}, bands)
+fam = {r["family"]: (r["steered_slots"], r["steered_cycle"]) for r in tables["families"]["rows"]}
+check("progress: the slots steered into a family for the next cycle",
+      fam == {"F01": ("", None), "F02": ("P09 (from F01)", 3)}, fam)
+facts = {r["name"]: r["value"] for r in tables["facts"]["rows"]}
+want = {"dev_pipeline_rms": 2.0, "dev_obs": 40, "dev_days": 30, "cycle": 3, "cycle_phases_done": 1,
+        "evaluations_queued": 5, "evaluations_running": 1, "api_usd_total": 4.06, "screen_to_full_max_ratio": 0.95}
+check("progress: the facts: data size, swarm state, ticket counts, spending and thresholds",
+      all(facts.get(k) == v for k, v in want.items()), {k: facts.get(k) for k in want})
+try:
+    P.write(C.WORKSPACE / "progress")
+    refused = False
+except SystemExit:
+    refused = True
+check("progress: refuses to write into workspace/ (sealed results are for the humans only)",
+      refused and not (C.WORKSPACE / "progress").exists())
 
 finish(tmp)

@@ -32,6 +32,7 @@ and the rules the code relies on. How to set up, run and steer a swarm is in
 | `swarm/tools.py` | `ROOT`, `WORKSPACE`; `Toolset`, the confined file tools; `run_toy` and `toy_fingerprint` | `Toolset._resolve` |
 | `swarm/codelib.py`, `codelib_runner.py` | the code library: checks, immutable releases, copying modules into algorithms | module docstring |
 | `swarm/transfer.py` | CPU-time ranking; moving proposers or families between swarms | `move`, `import_bundle` |
+| `swarm/progress.py` | the tables of the humans' progress page (RUNBOOK 8.1), exported from the registry, results, ledger and harness config; reads nothing secret and writes nothing in `workspace/` | `build`, `outcome` |
 | `swarm/trials.py` | `archive`: keep a trial read-only, optionally start again at cycle 1 | module docstring |
 | `swarm/mock.py` | canned replies for `RVSWARM_MOCK_LLM=1` | `respond`, `agent` |
 | `harness/evaluate.py` | one algorithm at one stage: audit, runs with and without planets, scoring, report | `evaluate` |
