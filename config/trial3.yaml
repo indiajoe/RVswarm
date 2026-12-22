@@ -25,12 +25,13 @@ budget:
   # 17 USD each (trial 2's calls priced under the current settings; 29 as run); and the library
   # run at the end of the cycle, 11 USD plus about 6.5 per repair round (trial 2: 23.78 with two
   # repair rounds): about 150 to 170 USD in all.
-  # usd_per_cycle counts this cycle only. usd_per_month and usd_total count the whole ledger,
-  # which already holds trial 2 (204.32 USD): keep them at that plus the cycle cap, and below
-  # what the account holds, with auto-reload off. (usd_per_month counts calendar months.)
+  # usd_per_cycle counts one cycle only. usd_per_month and usd_total count the whole ledger,
+  # which after cycle 3 (2026-12-21) holds 473.55 USD, 293.21 of it in December: keep each at
+  # least the cycle cap above what it has counted, and below what the account holds, with
+  # auto-reload off. (usd_per_month counts calendar months.)
   usd_per_cycle: 200
-  usd_per_month: 420
-  usd_total: 560
+  usd_per_month: 500
+  usd_total: 700
 
 api:
   use_batches: true

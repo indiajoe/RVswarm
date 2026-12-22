@@ -790,6 +790,19 @@ bin/swarm.sh status          # cycle 3, limits of 200 / 420 / 560, no tickets qu
 bin/swarm.sh run 2>&1 | tee -a state/trial.log
 ```
 
+**Cycle 4 with the same overlay.** Cycle 3 cost 123.84 USD, and its five algorithms were
+evaluated on 2026-12-22. The ledger then held 473.55 USD, 293.21 of it in December. So
+`usd_total` was raised to 700 and `usd_per_month` to 500. Each is now at least the cycle
+limit of 200 above what it has counted, so a whole cycle fits, even in December. The account
+must hold the 226.45 USD left under `usd_total`, with auto-reload off. As before, start the
+cycle only once the watcher has finished:
+
+```bash
+export RVSWARM_SWARM_OVERLAY=config/trial3.yaml
+bin/swarm.sh status          # cycle 4, limits of 200 / 500 / 700, no tickets queued or submitted
+bin/swarm.sh run 2>&1 | tee -a state/trial.log
+```
+
 ### 6.1 Dry run without spending anything
 
 ```bash
