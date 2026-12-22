@@ -70,7 +70,7 @@ a result directory (`workspace/results/<id>/<stage>_NN/`).
 | `harness/` | ingest, data API, injection, audit, runner, scoring, promotion; `cluster_check.py`, the pre-flight check | fixed code |
 | `harness/residual_diagnostics/` | the residual diagnostics printed in every development-data report, one file each (section 9) | **you** |
 | `bin/submit_eval.sh` | the dumb bash script that submits evaluation jobs (`bin/eval_job.sbatch` is one job) | fixed code |
-| `bin/watch_evals.sh` | runs `submit_eval.sh` every 15 minutes until every stage is done (section 6.3) | fixed code |
+| `bin/watch_evals.sh` | runs `submit_eval.sh` every 5 minutes until every stage is done (section 6.3) | fixed code |
 | `bin/check_cluster.sh` | checks the set-up on the cluster before anything is submitted (section 4.2) | fixed code |
 | `bin/pull_sandbox_image.sh` | fetches the container image for algorithm code (section 10.3) | fixed code |
 | `bin/submit_ingest.sh` | builds the compact data store with a SLURM array | fixed code |
@@ -590,7 +590,7 @@ bin/py.sh -m harness.promote leaderboard
 less workspace/results/baseline_pipeline/screen_01/report.md
 ```
 
-`watch_evals.sh` submits every queued evaluation, then every 15 minutes promotes what has
+`watch_evals.sh` submits every queued evaluation, then every 5 minutes promotes what has
 finished and submits the next stages, until nothing is queued or running; then it prints the
 leaderboard (section 6.3). The tickets queued at that point include those of any algorithms
 already implemented (in the trial swarm: cycle 1's five), so they are evaluated in the same
@@ -851,8 +851,8 @@ spectrum of the store is missing (section 4.0).
 Every stage needs another run of it. Three ways:
 
 ```bash
-# in tmux on a login node: every 15 minutes until nothing is queued or running
-bin/watch_evals.sh
+# in tmux on a login node: every 5 minutes until nothing is queued or running
+bin/watch_evals.sh                     # bin/watch_evals.sh 10: every 10 minutes
 
 # cron on a login node, every 30 minutes, if your site allows cron there
 */30 * * * * /path/to/rvswarm/bin/submit_eval.sh >> /path/to/rvswarm/state/submit.log 2>&1
@@ -867,6 +867,13 @@ cycle:
 ```
 
 and the loop calls it after each cycle and at every poll while it waits.
+
+Use one of the three at a time. `submit_eval.sh` takes no lock, so two runs at the same moment
+can submit the same evaluation twice. To change the watcher's interval, stop it (Ctrl-C;
+submitted jobs keep running) and start it again with the minutes as its argument. A round costs
+a few CPU-seconds on the login node: two short Python runs, a check that the store's spectra are
+all there, and one `sbatch` per queued ticket. It never polls SLURM. The default of 5 minutes
+suits jobs that take minutes: those of December 2026 took 0.2 to 17 minutes each.
 
 **Resources.** A ticket asks SLURM for the algorithm's own request in `algorithm.yaml` (set
 from the performance engineer's recommendation), clipped to the caps in `config/harness.yaml`
