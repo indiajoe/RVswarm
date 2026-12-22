@@ -145,7 +145,9 @@ reg = {"families": {"F01": {"name": "one", "description": "d1", "origin": "seed"
                             sealed=res(2.5, 1.2)),
            "c002_P01": idea(2, "F01", "queued:screen"),
            "c002_P02": idea(2, "F02", "implementation_failed"),
-           "c002_P03": idea(2, "F02", "specified")}}
+           "c002_P03": idea(2, "F02", "specified"),
+           "c002_P04": idea(2, "F01", "queued:screen"),        # finished since the last sync_results
+           "c002_P05": idea(2, "F01", "queued:screen")}}       # its run has no DONE yet
 (C.WORKSPACE / "registry").mkdir(parents=True, exist_ok=True)
 (C.WORKSPACE / "registry" / "registry.json").write_text(json.dumps(reg))     # Infinity, as the registry writes it
 for alg, run, m in (("baseline_pipeline", "full_01", {"n_obs": 40, "n_days": 30}),
@@ -155,6 +157,14 @@ for alg, run, m in (("baseline_pipeline", "full_01", {"n_obs": 40, "n_days": 30}
                                                              "quadrature": [0.0, 0.0]}}})):
     (C.WORKSPACE / "results" / alg / run).mkdir(parents=True, exist_ok=True)
     (C.WORKSPACE / "results" / alg / run / "metrics.json").write_text(json.dumps(m))
+# screen runs that finished after the cycle copied results into the registry (sync_results), as
+# harness/evaluate.py leaves them: metrics.json, then DONE; c002_P05's has no DONE yet
+for alg in ("c002_P04", "c002_P05"):
+    m = dict(res(2.0, 1.8, run="screen_01"), stage="screen",                 # 0.90: promoted
+             bands={"0": {"band_days": [2, 6], "transfer": [0.98], "quadrature": [0.01]}})
+    (C.WORKSPACE / "results" / alg / "screen_01").mkdir(parents=True, exist_ok=True)
+    (C.WORKSPACE / "results" / alg / "screen_01" / "metrics.json").write_text(json.dumps(m))
+(C.WORKSPACE / "results" / "c002_P04" / "screen_01" / "DONE").write_text("")
 prog = [(1, "propose", "c001_propose:c001_P05", 1.0), (1, "critique", "c001_critique_r1:c001_P05@skeptic_phy", 0.5),
         (1, "implement", "c001_fix:c001_P05#0#t3", 2.0), (1, "review", "c001_review:c001_P05#0", 0.25),
         (2, "postmortem", "c002_postmortem:c001_P05__full", 0.3), (2, "digest", "c002_digest", 0.01)]
@@ -173,7 +183,7 @@ except Exception as e:                                # noqa: BLE001
 finally:
     for d in (tmp / "secrets", C.STATE / "truth"):
         d.chmod(0o755)
-check("progress: exports with secrets/ and state/truth/ unreadable", error is None and counts.get("algorithms") == 13,
+check("progress: exports with secrets/ and state/truth/ unreadable", error is None and counts.get("algorithms") == 15,
       (error, counts))
 
 
@@ -196,7 +206,7 @@ expected = {"baseline_pipeline": "Reference, gate passed at full", "canary_const
             "c001_P03": "Stopped at screen (pre-check)", "c001_P04": "Stopped at screen", "c001_P09": "Promoted to full",
             "c001_P05": "Stopped at full", "c001_P06": "Promoted to sealed", "c001_P07": "Passed sealed",
             "c002_P01": "Waiting for screen evaluation", "c002_P02": "Implementation failed",
-            "c002_P03": "Being implemented"}
+            "c002_P03": "Being implemented", "c002_P04": "Promoted to full", "c002_P05": "Waiting for screen evaluation"}
 got = {k: v["outcome"] for k, v in alg.items()}
 check("progress: each outcome follows the furthest stage, its gate and the promotion thresholds (<= 0.95, <= 0.60)",
       got == expected, {k: (got.get(k), v) for k, v in expected.items() if got.get(k) != v})
@@ -213,7 +223,17 @@ check("progress: spending per cycle and kind of work",
       spend == {(1, "Debate"): 1.5, (1, "Implementation"): 2.25, (2, "Learning"): 0.3, (2, "Other"): 0.01}, spend)
 bands = {(r["id"], r["band"]): (r["transfer_worst"], r["within_gate"]) for r in tables["bands"]["rows"]}
 check("progress: per band the transfer furthest from 1, and whether the band passes the gate",
-      bands == {("c001_P05", "2–6 d"): (1.1, True), ("c001_P05", "6–15 d"): (0.7, False)}, bands)
+      bands == {("c001_P05", "2–6 d"): (1.1, True), ("c001_P05", "6–15 d"): (0.7, False),
+                ("c002_P04", "2–6 d"): (0.98, True)}, bands)
+p4 = alg.get("c002_P04", {})
+check("progress: a run finished since the registry last took results in is shown once its DONE is written; "
+      "the registry file is left as it was",
+      p4.get("outcome") == "Promoted to full" and p4.get("status") == "evaluated:screen"
+      and p4.get("screen_eff") == 1.8 and abs((p4.get("dev_ratio") or 0) - 0.9) < 1e-9
+      and alg.get("c002_P05", {}).get("outcome") == "Waiting for screen evaluation"
+      and (C.WORKSPACE / "registry" / "registry.json").read_text() == json.dumps(reg),
+      ({k: p4.get(k) for k in ("outcome", "status", "screen_eff", "dev_ratio")},
+       alg.get("c002_P05", {}).get("outcome")))
 fam = {r["family"]: (r["steered_slots"], r["steered_cycle"]) for r in tables["families"]["rows"]}
 check("progress: the slots steered into a family for the next cycle",
       fam == {"F01": ("", None), "F02": ("P09 (from F01)", 3)}, fam)

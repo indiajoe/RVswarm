@@ -13,11 +13,13 @@ dashboard reads:
   spend.json       API spending per cycle and kind of work
   facts.json       the thresholds of config/harness.yaml and the state of the swarm
 
-It reads only workspace/registry/registry.json, the metrics.json of the runs the registry names,
-state/ledger.jsonl, state/swarm_state.json, state/sealed_log.jsonl, the evaluation ticket folders
-and config/harness.yaml: never secrets/, state/truth/ or state/sealed_diagnostics/. It writes
-nothing but DIR, and refuses a DIR inside workspace/: the tables hold results on the sealed data,
-which only the humans may see.
+It reads only workspace/registry/registry.json, the metrics.json of the finished runs in
+workspace/results/ (also of those that finished after the cycle last copied results into the
+registry, which it does only at the start of the next cycle), state/ledger.jsonl,
+state/swarm_state.json, state/sealed_log.jsonl, the evaluation ticket folders and
+config/harness.yaml: never secrets/, state/truth/ or state/sealed_diagnostics/. It writes nothing
+but DIR, and refuses a DIR inside workspace/: the tables hold results on the sealed data, which
+only the humans may see.
 """
 from __future__ import annotations
 
@@ -30,6 +32,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from harness import config
+
+from .cycle import refresh_results
 
 STAGES = ("screen", "full", "sealed")
 # Kinds of API call (ledger roles) as the dashboard groups its spending; any other role is "Other".
@@ -144,6 +148,10 @@ def build() -> dict[str, list[dict]]:
     gates, promo = cfg["gates"], cfg["promotion"]
     reg = _read_json(config.WORKSPACE / "registry" / "registry.json", {}) or {}
     props, fams = reg.get("proposals", {}), reg.get("families", {})
+    # results finished since the cycle's sync_results last copied them into the registry: the same
+    # rule (a run counts once its DONE is written), applied to this copy only; the registry stays as it is
+    for pid, p in props.items():
+        refresh_results(pid, p)
     ledger = []
     lf = config.STATE / "ledger.jsonl"
     if lf.exists():
@@ -270,7 +278,7 @@ def write(out: Path) -> dict[str, int]:
     made = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     meta = [{"label": "progress.py", "value": Path(__file__).read_text(), "type": "code", "lang": "python"},
             {"label": "Input", "value": "workspace/registry/registry.json, workspace/results/<algorithm>/<run>/"
-                                        "metrics.json, state/ledger.jsonl, state/swarm_state.json, "
+                                        "metrics.json and DONE, state/ledger.jsonl, state/swarm_state.json, "
                                         "state/sealed_log.jsonl, state/eval_queue/, state/eval_submitted/, "
                                         "config/harness.yaml"},
             {"label": "Made", "value": made}]

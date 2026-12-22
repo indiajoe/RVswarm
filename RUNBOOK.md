@@ -1124,10 +1124,13 @@ cycle, and a table of every proposal, baseline and canary. It reads five tables 
 bin/py.sh -m swarm.progress --out /dev/shm/rvswarm_progress    # anywhere but workspace/
 ```
 
-The page does not update itself. After each cycle, ask Claude to update RV-Swarm
-Progress: it runs the export and uploads the five files to the page. Each swarm needs a
-page of its own. The page holds sealed-stage results, so share it only with people and
-never paste its numbers into the swarm.
+The page does not update itself. After each cycle, and again when its evaluations have
+finished, ask Claude to update RV-Swarm Progress: it runs the export and uploads the five
+files to the page. The export includes evaluations that finished after their cycle, as
+soon as their `DONE` is written. The swarm's registry receives them only when the next
+cycle starts (its first phase, `sync_results`), and the export does not change it. Each
+swarm needs a page of its own. The page holds sealed-stage results, so share it only with
+people and never paste its numbers into the swarm.
 
 ## 9. Steering it as a human
 
@@ -1792,11 +1795,14 @@ Tested here:
   A self-test inside the container has not yet run on Roar.
 * The progress page (2026-12-21, section 8.1). `swarm/progress.py` exported the trial
   swarm's tables: 27 algorithms, 125 period-band rows, and spending per cycle that matches
-  the ledger (204.33 and 145.38 USD). `tests/swarm/test_reports.py` checks it ten ways:
+  the ledger (204.33 and 145.38 USD). `tests/swarm/test_reports.py` checks it eleven ways:
   outcomes against the promotion thresholds, costs, bands, steered slots and facts, plain
   JSON, no reads of `secrets/` or `state/truth/`, and no writes into `workspace/`. The
   dashboard's own check found overlapping labels in the effective-RMS chart; after the fix
-  it passed.
+  it passed. On 2026-12-22 cycle 3's evaluations had finished but were not yet in the
+  registry, so the export showed them as waiting. It now reads finished runs the way
+  `sync_results` does, without writing the registry. The eleventh check covers this, and
+  it fails without the fix.
 
 Not tested here, because this container has no API key, no `sbatch`, no apptainer and no
 complete data set:
