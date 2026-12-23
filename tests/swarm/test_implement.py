@@ -666,8 +666,8 @@ check("config: threshold 4 core-hours, batched reviews, library on, toolsmith ro
       cfg["cycle"]["optimise_min_core_hours"] == 4 and cfg["api"]["batch_reviews"] is True
       and cfg["codelib"]["enabled"] is True and cfg["roles"]["codelib_review"]["max_tokens"] == 96000)
 tier = lambda role: cfg["models"][cfg["roles"][role]["model"]]
-check("models: performance engineer and toolsmith on Opus 5.5 (toolsmith at xhigh); implementer and all reviewers on Fable 5.2",
-      tier("performance") == tier("toolsmith") == "claude-opus-5-5" and cfg["roles"]["toolsmith"]["effort"] == "xhigh"
+check("models: performance engineer and toolsmith on Opus 5.6 (toolsmith at xhigh); implementer and all reviewers on Fable 5.2",
+      tier("performance") == tier("toolsmith") == "claude-opus-5-6" and cfg["roles"]["toolsmith"]["effort"] == "xhigh"
       and all(tier(r) == "claude-fable-5-2" for r in ("implement", "review", "numerics", "codelib_review")),
       {r: (tier(r), cfg["roles"][r]["effort"]) for r in ("implement", "review", "numerics", "performance", "toolsmith", "codelib_review")})
 usage = types.SimpleNamespace(input_tokens=1000, output_tokens=2000, cache_read_input_tokens=0,
@@ -716,5 +716,50 @@ try:
 except L.Refused as e:
     check("a single request also goes through a batch; declined on the live retry: raises", len(created) == 2
           and "c001_performance:c001_X#live declined" in str(e), str(e))
+
+print("--- replies that break the schema, and the refusal fallback (fake live API)")
+del llm.call                                           # the real one again
+BROKEN = ('{"verdict": "ok"}', L.SCHEMA_FAILED)        # valid JSON, but not what the schema asks for
+GOOD = ('{"verdict": "ok", "summary": "s"}', "end_turn")
+sent, replies = [], []
+
+
+class FakeStream:
+    def __init__(self, **kw):
+        sent.append(kw)
+
+    __enter__ = lambda self: self
+    __exit__ = lambda self, *a: False
+    get_final_message = lambda self: msg(*replies.pop(0))
+
+
+llm.client.beta = types.SimpleNamespace(messages=types.SimpleNamespace(stream=FakeStream))
+ask = lambda tag: llm.call_set({"performance": {"role": "performance", "system": "s", "user": "u",
+                                                "schema": prompts.PERFORMANCE_SCHEMA, "tag": tag}}, tag)["performance"]
+llm.client.messages.batches.results = lambda bid: iter([
+    types.SimpleNamespace(custom_id="r0000", result=types.SimpleNamespace(type="succeeded", message=msg(*BROKEN)))])
+replies[:] = [GOOD]
+got = ask("c001_performance:c001_Y")
+check("a batch reply that breaks the schema is not used but asked for again live",
+      got == json.loads(GOOD[0]) and len(sent) == 1, (got, len(sent)))
+sent.clear()
+replies[:] = [BROKEN, GOOD]
+got = llm.call("performance", "s", "u", prompts.PERFORMANCE_SCHEMA, tag="t")
+check("a live reply that breaks the schema is asked for once more, at the models' output limit",
+      got == json.loads(GOOD[0]) and [kw["max_tokens"] for kw in sent] == [32000, L.MAX_OUTPUT], (got, len(sent)))
+replies[:] = [BROKEN, BROKEN]
+try:
+    got = llm.call("performance", "s", "u", prompts.PERFORMANCE_SCHEMA, tag="t")
+    check("breaking it twice raises instead of returning the broken reply", False, got)
+except ValueError as e:
+    check("breaking it twice raises instead of returning the broken reply", "schema" in str(e), str(e))
+sent.clear()
+tiers = {t: next(r for r, v in cfg["roles"].items() if v["model"] == t) for t in cfg["models"] if t != "clerical"}
+replies[:] = [("text", "end_turn")] * len(tiers)
+for role in tiers.values():
+    llm.call(role, "s", "u", tag="t")
+check("every tier but the clerical one (Haiku has no fallback) is sent with the refusal fallback",
+      len(sent) == len(tiers) == 4 and all(kw.get("fallbacks") == "default" and kw.get("betas") == [L.FALLBACK_BETA]
+                                           for kw in sent), [(kw["model"], kw.get("fallbacks")) for kw in sent])
 
 finish(tmp)

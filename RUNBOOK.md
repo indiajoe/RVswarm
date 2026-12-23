@@ -164,8 +164,8 @@ repository from its own position, and the store keeps file paths relative to `NE
 export ANTHROPIC_API_KEY=sk-ant-...      # on the orchestrator host only
 ```
 
-Requirements on the Anthropic account: access to `claude-fable-5-2` (this model is
-not available under zero-data-retention) and `claude-opus-5-5`, the Message Batches API, and -- for the
+Requirements on the Anthropic account: access to `claude-fable-5-2` and `claude-opus-5-6`
+(neither is available under zero-data-retention), the Message Batches API, and -- for the
 librarian -- web search and web fetch enabled in the Console. If web tools are not
 available, set `literature.web: false` in `config/swarm.yaml`; cards are then written
 from model memory and marked UNVERIFIED for you to check.
@@ -1167,13 +1167,14 @@ How your design points are implemented:
   report. Requests for harness-side changes land in `workspace/diagnostic_requests/`
   for you to act on (or not).
 * **Cheaper models for simpler work**: classification and minutes use Sonnet 5.5,
-  digests use Haiku 5.5; the performance engineer and the toolsmith use Opus 5.5 (the
-  `engineer` tier, since 2026-11-27); proposing, critique, moderation, post-mortems,
-  implementation and review use Fable 5.2. Change any of this under `roles:` in
-  `config/swarm.yaml`. Opus 5.5 costs half as much per token as Fable 5.2 (cache reads
-  cost the same), but on Artificial Analysis's index its best setting scores below Fable
-  at `high` for about the same cost per task. So it gets only work whose result is bounded
-  or reviewed afterwards. Whether the implementer (about three quarters of an
+  digests use Haiku 5.5; the performance engineer and the toolsmith use Opus 5.6 (the
+  `engineer` tier: Opus 5.5 from 2026-11-27, Opus 5.6 from cycle 5); proposing, critique,
+  moderation, post-mortems, implementation and review use Fable 5.2. Change any of this
+  under `models:` and `roles:` in `config/swarm.yaml`; the next cycle uses it. Opus costs
+  half as much per token as Fable 5.2 (cache reads cost the same). It gets only work whose
+  result is bounded or reviewed afterwards, because Opus 5.5 scored below Fable 5.2 on
+  Artificial Analysis's index. Opus 5.6 no longer does (at `xhigh` it equals Fable 5.2 at
+  `max`; index v5.1, 2026-12-21). Whether the implementer (about three quarters of an
   implementation's cost) can move too should be measured, for example by implementing
   trial 2's five specifications again on Opus and comparing the pairs, not assumed.
 
@@ -1186,7 +1187,7 @@ robust-statistics helpers. The code library (`workspace/codelib/`, `swarm/codeli
 turns such code into reviewed, tested building blocks that later implementations import.
 
 * **Toolsmith.** After the implementations of a cycle, if at least `codelib.min_new_algorithms`
-  (2) have passed review since the last release, a toolsmith (Opus 5.5 at `xhigh`) reads them --
+  (2) have passed review since the last release, a toolsmith (Opus 5.6 at `xhigh`) reads them --
   starting from an inventory of every function in their code -- and writes what several of
   them need as general, documented functions in flat modules `lib_<topic>.py`, with tests and
   a `CHANGES.md` naming where each piece came from. Its rules are in `codelib/README.md`:
@@ -1625,7 +1626,9 @@ queries its value erodes; and the ten-centimetre criterion is evaluated on the S
   in every review round. The implementer's own turns stay live: each needs the previous
   turn's tool results, and cache hits inside batches are not guaranteed.
 * A reply cut off at its role's `max_tokens` is paid for and asked for once more at the
-  models' maximum of 128 000 tokens; the limits are set above the longest replies seen.
+  models' maximum of 128 000 tokens; the limits are set above the longest replies seen. A
+  reply that breaks its JSON schema (`schema_enforcement_failed`, from Opus 5.6 and Sonnet
+  5.6) is not used either and is asked for again.
 * The shared project documents are sent as a cached system prompt. Tool-using agents
   (implementers, toolsmith, librarian) use the 1-hour cache (`api.agent_cache_ttl`).
 * Implementation is the expensive phase. The optimisation pass runs only when the
