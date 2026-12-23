@@ -76,7 +76,7 @@ pricing:
 # Limits for THIS swarm. Three independent swarms share 200 000 USD over six months, so
 # each gets a third: 3 x 66 000 = 198 000. See RUNBOOK section 11.
 budget:                      # the orchestrator stops cleanly when any limit is reached
-  usd_per_cycle: 1200        # a normal cycle is expected near 290; cycle 1 near 355 (RUNBOOK 11.3)
+  usd_per_cycle: 1200        # a normal cycle is expected near 180; cycle 1 near 235 (RUNBOOK 11.3)
   usd_per_month: 11000       # reached -> pauses until the next calendar month
   usd_total: 66000
 

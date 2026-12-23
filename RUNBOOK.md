@@ -487,7 +487,8 @@ half a CPU core in total (the cgroup limits on submit03, 2026-12-23). The orches
 self-tests, the watcher and Claude Code share them if they run on the same node. Measured
 there: Claude Code 0.3 GB, the orchestrator 0.1 GB at its start, the self-tests of c003_P10
 and c004_P10 0.33 and 0.49 GB. So two implementations at a time fit (`api.max_concurrency: 2`
-in `config/local_swarm.yaml`); the six of `swarm.yaml` need a host that allows you more. A
+in `config/local_swarm.yaml`), and in cycle 5 twelve ran that way without a process being
+killed. The six of `swarm.yaml` need a host that allows you more. A
 process that does not fit is killed, and a killed self-test looks like a fault of the
 algorithm. Fewer at a time cost the same and take longer. Your limits on a node, in bytes and
 in 1/100000 of a core:
@@ -653,7 +654,7 @@ nothing has to be submitted.
 | numerical analyst, performance engineer, 1-hour cache | not yet written | yes | yes | yes |
 | reviews batched, optimisation threshold, code library | no | only after the resume: `c001_P03`'s consult and the first library run | yes, after a library run that continues `c001` | yes |
 | spending cap (USD) | 270 | 180 (the account held 192.17), then 230 to finish | 200 for the cycle | 1 200 per cycle |
-| cost (USD; section 11.2) | 147.68 | 204.32 | to be measured (150 to 170 expected) | about 290 per cycle expected (section 11.3) |
+| cost (USD; section 11.2) | 147.68 | 204.32 | to be measured (150 to 170 expected) | 165.80 in cycle 5; about 180 per cycle expected (section 11.3) |
 
 Each kind of call runs at full size, so its cost per unit carries over to the full run.
 The first trial is kept read-only in `trials/trial1_2026-11-15/`; its cost report is
@@ -826,7 +827,11 @@ proposers keep their ids, notebooks and histories; the other 14 are new. What di
 `config/swarm.yaml` is in `config/local_swarm.yaml` (not in git):
 
 * limits of 600 USD per cycle and 7500 per month and in total. The ledger held 602.96 USD, so
-  6,897 are left: about 23 cycles at 290 (section 11.3);
+  6,897 were left. Cycle 5 cost 165.80, and at 180 per cycle (section 11.3) the remaining
+  6,731 last for about 37 cycles;
+* `min_days_between_cycles: 0.15`: about three cycles a day, so the credit lasts for about 12
+  days. The loop waits 3.6 hours after a cycle ends, then `settle_minutes` (section 6.2). With 0
+  it would run about five a day;
 * two implementations at a time (section 4.0);
 * no refreshes by the librarian: the library was updated by hand on 2026-12-23 (section 6.4).
 
@@ -834,21 +839,21 @@ Start the loop next to the watcher, as in section 6.5:
 
 ```bash
 unset RVSWARM_SWARM_OVERLAY   # otherwise the trial's 10 proposers and small limits come back
-bin/swarm.sh status           # swarm.yaml + local_swarm.yaml, cycle 5, limits 600 / 7500 / 7500
+bin/swarm.sh status           # swarm.yaml + local_swarm.yaml, limits 600 / 7500 / 7500
 bin/swarm.sh loop 2>&1 | tee -a state/swarm.log
 ```
 
-Cycle 5 is the first at this size. When the log shows `=== cycle 5 ===`, make the pause file
-(`touch state/pause_swarm`). The loop finishes the cycle and waits; compare the cycle's cost and
-time with section 11.3 (`bin/swarm.sh costs`), then set the pace with
-`cycle.min_days_between_cycles` (0: the next cycle starts as soon as the evaluations are in) and
-remove the file.
+The loop was paused after cycle 5, the first at this size, to check its cost and time (section
+11.3) and to set the pace. To look at a cycle's results before the next one starts, make the
+pause file while the cycle runs (`touch state/pause_swarm`): the loop finishes the cycle and
+waits until you remove the file. Changes to the code in `swarm/` take effect only when the loop
+is started again; changes to the settings are read before every cycle.
 
 The six published methods that a new swarm reproduces in its first cycle
-(`bootstrap_reproductions`) are still missing here, because the trials switched them off. To make
-them in cycle 6, put one `PRIORITY_*.md` file for each into `workspace/human_suggestions/` during
-that pause (section 9). They are implemented on top of the cycle's own 12 ideas, for about
-100 USD more.
+(`bootstrap_reproductions`) are still missing here, because the trials switched them off. Six
+`PRIORITY_*.md` files in `workspace/human_suggestions/` (section 9), written during the pause after
+cycle 5, ask for them in cycle 6. They are implemented on top of the cycle's own 12 ideas, for
+about 50 USD more.
 
 ### 6.1 Dry run without spending anything
 
@@ -1226,7 +1231,8 @@ turns such code into reviewed, tested building blocks that later implementations
   the pinned release into the algorithm's directory (and into its own `reduction/`). They
   are then ordinary local modules, so the harness audits, hashes and runs them unchanged,
   and a later release never alters an algorithm already implemented. Reviewers see the
-  library modules only as their documented interfaces and check that they are used as
+  library modules only as their documented interfaces (every function the code uses in full,
+  the rest by name) and check that they are used as
   documented. `algorithm.yaml` names the release.
 * **Independence and diversity.** One library per swarm (each swarm's clone has its own
   `workspace/codelib/`), so the three swarms stay independent; an algorithm moved to
@@ -1721,50 +1727,37 @@ The orchestrator worked for 16 h 20 min:
 
 ### 11.3 Cost of one cycle at full scale
 
-Per swarm, with 24 proposers, 5 debate rounds and 12 implementations:
+Cycle 5 (2026-12-23) was the first at full scale: 24 proposers, up to 5 debate rounds and 12
+implementations, and the first with implementers on Opus 5.6. It cost 165.80 USD.
 
-    cost of a cycle  =  4.5 USD x proposals  +  11 USD x implementations  +  overheads
+    cost of a cycle  =  4.2 USD x proposals  +  4.4 USD x implementations  +  overheads
 
-The per-unit numbers come from trial 2 (section 11.2), the literature refresh from trial 1.
-
-* **4.5 USD per proposal** (3.5 to 6.5). This is the proposal itself (1.17), plus its
-  share of the critiques (0.13 each, three per open proposal in every round) and of the
-  revisions (1.10 in round 1, 0.52 after) over five rounds.
-  - Trial 2 measured the first two rounds: 3.43 USD per proposal.
-  - Rounds 3 to 5 assume that 30 % of the open proposals settle in each round, as in
-    trial 2's second round.
-  - If none settled, it would be 6.3 USD; if 60 % did (trial 1), 3.6.
-* **11 USD per implementation** (7.5 to 16), with its reviews, repairs and performance
-  consult. With implementers on Fable 5.2 it was 17 USD (12 to 25): trial 2's five
-  implementations priced under the settings changed since it ran.
-  - As run they cost 29 USD on average, and 25 without the numerical analyst's cut-off
-    replies.
-  - The implementer's own turns are 14 of the 17 USD. Most of that is the model's
-    reasoning: output tokens cost five times as much as input, and the final code and notes
-    are only 9 to 18 % of what the implementers wrote.
-  - What the code library saves is not included.
-  - From cycle 5 the implementers run on Opus 5.6. Their own calls cost 10.95 USD per
-    implementation in cycles 2 to 4 (15 implementations); the same tokens at Opus prices cost
-    5.94, which is 54 %. That turns the 14 USD into 7.6 and the 17 into 11. It assumes that
-    Opus 5.6 needs as many tokens as Fable 5.2 did. **Cycle 5 measures it.**
-* **Overheads, about 50 USD** (35 to 70):
+* **4.2 USD per proposal**, measured on 24: the proposal itself 1.58, its critiques 1.12, its
+  revisions 1.45. All 24 had settled by round 4. Proposals that settle later cost more, up to
+  about 6.5.
+* **4.4 USD per implementation**, measured on 12: implementer 2.61, code reviewer 0.66,
+  numerical analyst 0.97, performance engineer 0.18.
+  - All 12 passed their first review. A repair round adds the repair and a second review
+    (1.6).
+  - In cycle 4, with implementers on Fable 5.2, it was 13.15 (implementer 10.69). Opus 5.6
+    costs half as much per token and wrote 54 000 output tokens per implementation instead of
+    141 000, in 10 calls instead of 27.
+* **Overheads, about 30 USD** (13 in cycle 5):
 
   | item | cost (USD) |
   |---|---|
-  | moderators, for 24 proposals | about 3 |
-  | post-mortems, one per finished evaluation, at most 16 | assume 1 each (not measured) |
-  | seminars | a few (not measured) |
-  | literature refresh, every sixth cycle | about 60, so 10 per cycle on average |
-  | library run | 11 when its first review passes, plus about 6.5 per repair round (section 7.1) |
+  | library run | 18 to 24 in cycles 1 to 4 (section 7.1); 6 in cycle 5, which only finished the version set aside in cycle 4 |
+  | post-mortems, one per finished evaluation, at most 16 | 0.4 each |
+  | moderators | 3 |
+  | seminars | 1.5 |
+  | literature refresh, every sixth cycle | about 60, so 10 per cycle on average (turned off in this swarm) |
 
   Classification and the digest cost cents. Cross-pollination is one call every third cycle.
 
 | | proposals | implementations | expected cost (USD) |
 |---|---|---|---|
-| a normal cycle | 24 | 12 | about 290 (range 210 to 410) |
-| cycle 1 (adds 6 reproductions; no literature build while the curated library is in place) | 30 | 18 | about 355 (range 260 to 520) |
-
-At 16 USD per implementation a normal cycle would cost about 350 USD.
+| a normal cycle | 24 | 12 | about 180 (range 150 to 260) |
+| cycle 6 (adds six reproductions as requests), or cycle 1 of a new swarm | 30 | 18 | about 235 (range 200 to 340) |
 
 Later cycles carry more history in each prompt, so expect the cost per cycle to drift
 upwards over the run. The upper ends of the ranges allow for that.
@@ -1773,29 +1766,27 @@ upwards over the run. The upper ends of the ranges allow for that.
 
 The budget is 200 000 USD for three swarms over six months.
 
-The number of cycles is set by time, not by money. The orchestrator part of a full
-cycle should take roughly 8 to 12 hours (literature about 1.5 h in the cycles that have
-it, ten debate batches 2 to 4 h, implementation 3 to 5 h, the library run about 1 h). In
-trial 2 the debate's four batches took 25 minutes. An implementation took 2.9 hours on
-average, one at a time, more than half of it waiting for self-tests on the synthetic Sun.
-Then the cluster runs the screen, full and sealed evaluations. **That turnaround has not
-been measured.** At one cycle every one to two days a swarm completes 90 to 180 cycles in
-six months.
+The number of cycles is set by time, not by money. The orchestrator part of cycle 5 took 2 h
+57 min: post-mortems and seminars 13 min, proposals 10, debate and selection 25, twelve
+implementations, two at a time, 1 h 55 min, and the library 13 min. The watcher submits every
+implementation as soon as it is ready, so most evaluations finish during the cycle. With the
+last ones and the 45 minutes of `settle_minutes`, a cycle that runs non-stop takes between 4
+and 5 hours. The table assumes one cycle every one to two days instead, which leaves time to
+read the results: 90 to 180 cycles in six months.
 
 | per swarm | cycles in 6 months | cost per cycle (USD) | six months (USD) |
 |---|---|---|---|
-| slow, cheap | 90 | 210 | 18 900 |
-| expected | 120 | 290 | 34 800 |
-| fast, expensive | 180 | 410 | 73 800 (stops at the 66 000 limit) |
+| slow, cheap | 90 | 150 | 13 500 |
+| expected | 120 | 180 | 21 600 |
+| fast, expensive | 180 | 260 | 46 800 |
 
 | three swarms | six months (USD) |
 |---|---|
-| slow, cheap | 56 700 |
-| expected | about 104 000 |
+| slow, cheap | 40 500 |
+| expected | about 65 000 |
 | upper bound enforced by the limits | 198 000 |
 
-So the expected spending is about 52 % of the budget, or about 63 % if an implementation
-costs 16 USD. The limits in
+So the expected spending is about a third of the budget. The limits in
 `config/swarm.yaml` (66 000 USD in total and 11 000 USD per month for each swarm)
 guarantee that the three ledgers together cannot pass 198 000 USD. The remaining 2 000
 USD covers overshoot of work in flight and the difference between the ledger and the
@@ -1803,13 +1794,9 @@ invoice.
 
 What to do with these numbers:
 
-* **After the first five cycles of one swarm**, run `bin/swarm.sh costs`. Replace these
-  numbers above with what was measured:
-  - the 17 USD per implementation;
-  - the 4.5 USD per proposal;
-  - the cycle duration.
-
-  They carry almost all of the uncertainty.
+* **Every few cycles**, run `bin/swarm.sh costs` and compare with section 11.3. Its numbers come
+  from one cycle. Repair rounds, longer histories and library runs on 12 new algorithms will
+  move them.
 * **If spending runs ahead** (more than 11 000 USD per swarm per month), the monthly
   limit pauses the swarm. Lower `select_per_cycle` or `implement_fix_rounds`, or switch
   off `performance_review`, rather than waiting for the month to end.

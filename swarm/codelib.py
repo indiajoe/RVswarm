@@ -190,16 +190,24 @@ def api(src: str, private: bool = False) -> tuple[str, list[tuple[str, int, str,
     return ast.get_docstring(tree) or "", out
 
 
-def interface(code_dir: Path, version: str | None, cap: int = 16000) -> str:
-    """The documented interface of the library modules in code_dir (for reviewers: not the code)."""
+def interface(code_dir: Path, version: str | None, cap: int = 60000) -> str:
+    """The documented interface of the library modules in code_dir, for the reviewers of the code there (not
+    the library's code): in full for what that code names, by name only for the rest. A whole release is far
+    longer than a review needs, and cutting it off hid the functions in use."""
     mods = modules(code_dir)
     if not mods:
         return ""
+    named = set()
+    for p in code_dir.rglob("*.py"):
+        if p.stem not in mods:
+            named |= set(re.findall(r"[A-Za-z_]\w*", p.read_text(errors="replace")))
     parts = []
     for name, p in mods.items():
         doc, items = api(p.read_text(errors="replace"))
+        rest = [n for n, _, _, _ in items if n not in named]
         parts.append(f"#### {name} (release {version})\n{doc}\n\n" + "\n\n".join(
-            f"`{sig}`\n{d}" for _, _, sig, d in items))
+            [f"`{sig}`\n{d}" for n, _, sig, d in items if n in named]
+            + ([f"Not used by this code: {', '.join(rest)}."] if rest else [])))
     s = "\n\n".join(parts)
     return s if len(s) <= cap else s[:cap] + "\n... (truncated)"
 
@@ -386,7 +394,7 @@ def changes(base: str | None, d: Path) -> dict[str, list[str]]:
     return out
 
 
-def review_material(base: str | None, d: Path, cap: int = 240000) -> str:
+def review_material(base: str | None, d: Path, cap: int = 600000) -> str:
     """What the library's reviewers read: CHANGES.md, new files in full, changed files as diffs."""
     ch = changes(base, d)
     parts = [f"===== CHANGES.md =====\n{(d / 'CHANGES.md').read_text(errors='replace') if (d / 'CHANGES.md').exists() else '(missing)'}"]

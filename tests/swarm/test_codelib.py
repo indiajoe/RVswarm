@@ -175,6 +175,17 @@ iface = CL.interface(alg, "v002")
 check("interface: signatures and docstrings, not the code",
       "`spread(x, scale=1.4826, axis=None)`" in iface and "Median absolute deviation" in iface
       and "np.nanmedian(np.abs" not in iface and "_helper" not in iface, iface)
+big = tmp / "big_library"                              # a release far longer than a review needs
+write(big / "lib_long.py", '"""Long module."""\n' + "".join(
+    f'\n\ndef f{i:03d}(x):\n    """Function {i}. {"Its documentation. " * 60}"""\n    return x\n' for i in range(300)))
+write(big / "algorithm.py", "import lib_long\n\n\ndef run(ctx):\n    return lib_long.f299(1.0)\n")
+iface = CL.interface(big, "v002")
+check("interface: whatever the code uses is documented in full, however long the library; the rest by name",
+      "`f299(x)`\nFunction 299." in iface and "truncated" not in iface and "Function 298." not in iface
+      and "Not used by this code: f000, f001" in iface and "f298." in iface, (len(iface), iface[-300:]))
+mat = CL.review_material(None, big)
+check("review material: a large new module reaches the library's reviewers whole",
+      len(mat) > 300000 and "def f299(x):" in mat and "truncated" not in mat[-40:], (len(mat), mat[-80:]))
 inv = CL.inventory([alg], {"c002_P01": "a title"})
 check("inventory: own functions with lines, library modules named but not listed",
       "line 3: `run(ctx)` -- Entry." in inv and "already uses the library: lib_a, lib_b" in inv and "spread(x" not in inv, inv)
