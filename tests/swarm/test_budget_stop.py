@@ -70,6 +70,46 @@ try:
 except L.AccountExhausted as e:
     check("live call: out of credit raises AccountExhausted", "credit balance" in str(e))
 
+# 2b. an API that does not answer: a request is tried 8 times over about 40 minutes, then ApiUnavailable,
+#     which the phases pass on (llm.transient) instead of recording failed work, and `loop` waits out
+req = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+tries, slept, real_time = [], [], L.time
+
+
+class NoSleep:
+    def __getattr__(self, name):
+        return getattr(real_time, name)
+
+    def sleep(self, s):
+        slept.append(s)
+
+
+llm.client = types.SimpleNamespace(beta=types.SimpleNamespace(messages=types.SimpleNamespace(
+    stream=lambda **kw: tries.append(1) or FakeStream(anthropic.APIConnectionError(request=req)))))
+L.time = NoSleep()
+try:
+    llm.call("review", "system", "user", tag="c001_review:P01#0")
+    got = "no exception"
+except L.ApiUnavailable as e:
+    got = str(e)
+L.time = real_time
+check("live call: no connection through 8 tries (40 minutes of waits) raises ApiUnavailable",
+      "c001_review:P01#0 failed after repeated retries" in got and len(tries) == 8 and sum(slept) == 2420,
+      (got, len(tries), sum(slept)))
+cases = [("ApiUnavailable", L.ApiUnavailable("x"), True),
+         ("no connection", anthropic.APIConnectionError(request=req), True),
+         ("a time-out", anthropic.APITimeoutError(request=req), True),
+         ("500", api_error(anthropic.InternalServerError, 500, "internal error"), True),
+         ("529 overloaded", api_error(anthropic.OverloadedError, 529, "Overloaded"), True),
+         ("429 rate limit", api_error(anthropic.RateLimitError, 429, "rate limited"), True),
+         ("400 out of credit", api_error(anthropic.BadRequestError, 400, CREDIT), False),
+         ("401 bad key", api_error(anthropic.AuthenticationError, 401, "invalid x-api-key"), False),
+         ("a budget limit", L.BudgetExceeded("usd_total reached"), False),
+         ("a programming error", KeyError("x"), False)]
+wrong = [name for name, e, want in cases if L.transient(e) != want]
+check("transient: outages, overloads and rate limits pass by themselves; credit, credentials, limits and bugs do not",
+      not wrong, wrong)
+
 # 3. a batch resumed after a stop in its live retries is not written to the ledger twice
 usage = types.SimpleNamespace(input_tokens=1000, output_tokens=2000, cache_read_input_tokens=0,
                               cache_creation_input_tokens=0, cache_creation=None, server_tool_use=None)

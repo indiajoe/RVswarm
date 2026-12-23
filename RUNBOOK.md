@@ -70,7 +70,7 @@ a result directory (`workspace/results/<id>/<stage>_NN/`).
 | `harness/` | ingest, data API, injection, audit, runner, scoring, promotion; `cluster_check.py`, the pre-flight check | fixed code |
 | `harness/residual_diagnostics/` | the residual diagnostics printed in every development-data report, one file each (section 9) | **you** |
 | `bin/submit_eval.sh` | the dumb bash script that submits evaluation jobs (`bin/eval_job.sbatch` is one job) | fixed code |
-| `bin/watch_evals.sh` | runs `submit_eval.sh` every 5 minutes until every stage is done (section 6.3) | fixed code |
+| `bin/watch_evals.sh` | runs `submit_eval.sh` every 5 minutes until every stage is done (section 6.3); with `--forever`, without end (section 6.5) | fixed code |
 | `bin/check_cluster.sh` | checks the set-up on the cluster before anything is submitted (section 4.2) | fixed code |
 | `bin/pull_sandbox_image.sh` | fetches the container image for algorithm code (section 10.3) | fixed code |
 | `bin/submit_ingest.sh` | builds the compact data store with a SLURM array | fixed code |
@@ -99,7 +99,8 @@ a result directory (`workspace/results/<id>/<stage>_NN/`).
 | `workspace/human_suggestions/` | your steering notes | **you** |
 | `workspace/diagnostic_requests/` | agents' requests for harness changes | agents → you |
 | `workspace/agents/<slot>/notebook.md` | each proposer's private notes to its future self | proposers |
-| `state/` | cycle state, spending ledger, tickets, SLURM logs, injection truth; `TIMING.md`, `moved/` and `moves.log` (moves between swarms), `sealed_diagnostics/`; `algorithm_outputs/` (full logs and arrays of every run, for you), `reduction_cache/` and `run_cache/` (section 10.2); `implementation_progress/` and `codelib_progress.json` (work to resume after a stop) | orchestrator, harness |
+| `state/` | cycle state, spending ledger, tickets, SLURM logs, injection truth; `TIMING.md`, `moved/` and `moves.log` (moves between swarms), `sealed_diagnostics/`; `algorithm_outputs/` (full logs and arrays of every run, for you), `reduction_cache/` and `run_cache/` (section 10.2); `implementation_progress/` and `codelib_progress.json` (work to resume after a stop); `progress/` (the progress page's tables, section 8.1); `watcher_heartbeat` (the watcher's last round, section 6.5) | orchestrator, harness, `bin/watch_evals.sh` |
+| `state/pause_swarm` | your pause file: while it exists, `loop` starts no cycle (section 6.5) | **you** |
 | `secrets/harness_secret.key` | seeds the hidden planets (auto-created, mode 600) | harness |
 
 ## 3. One-time setup
@@ -841,7 +842,10 @@ evaluations.
 The loop ends on the per-cycle or total budget or an API account limit. When the
 monthly budget is reached it pauses and resumes by itself in the next calendar month.
 It can be killed and restarted at any time; it resumes at the phase where it stopped,
-and in-flight batches are picked up again rather than resubmitted.
+and in-flight batches are picked up again rather than resubmitted. An API outage does not
+end it: each request is retried for about 40 minutes, then the loop waits `poll_minutes`
+and tries again, and the work in progress resumes instead of being recorded as failed. To
+pause it between cycles, and to leave it running for weeks, see section 6.5.
 
 To run a single cycle or a single phase by hand:
 
@@ -866,6 +870,8 @@ Every stage needs another run of it. Three ways:
 ```bash
 # in tmux on a login node: every 5 minutes until nothing is queued or running
 bin/watch_evals.sh                     # bin/watch_evals.sh 10: every 10 minutes
+# or, next to `bin/swarm.sh loop`, without end (section 6.5)
+bin/watch_evals.sh --forever           # bin/watch_evals.sh --forever 10
 
 # cron on a login node, every 30 minutes, if your site allows cron there
 */30 * * * * /path/to/rvswarm/bin/submit_eval.sh >> /path/to/rvswarm/state/submit.log 2>&1
@@ -902,7 +908,9 @@ sealed and which are development data. After a change, the results already there
 on other development days, and a sealed run may have scored days that are now development
 data. So, before the swarm's agents read those results (the next cycle's post-mortems), move
 them where only humans look and evaluate everything again. With nothing queued or running
-(`bin/watch_evals.sh` has stopped), on the login node, in the repository:
+(`bin/watch_evals.sh` has stopped by itself, or says "nothing queued or running" with
+`--forever`; then stop it with Ctrl-C, and pause the loop, section 6.5), on the login node,
+in the repository:
 
 ```bash
 A=state/archive/split_$(date +%F)                # state/ is out of the agents' reach
@@ -946,6 +954,91 @@ adding cards for new work. To have the librarian run in cycle 1 anyway, delete
 library, empty the folder. Proposers see the whole library
 (knowledge `full`, about 90k tokens), every second card (`A`, `B`, about 40k tokens each),
 or none.
+
+### 6.5 Running for weeks: two screens, files as signals, a pause file
+
+A swarm that runs without a break is two long-lived processes. They never talk to each other
+directly, only through files in the swarm's `state/`, which both hosts see:
+
+| process | runs on | command | writes | reads |
+|---|---|---|---|---|
+| the orchestrator | the orchestrator host (here: the development container) | `bin/swarm.sh loop` | tickets in `state/eval_queue/`, the page's tables in `state/progress/` | results with their `DONE`, `state/watcher_heartbeat`, `state/pause_swarm` |
+| the watcher | a login node of the cluster | `bin/watch_evals.sh --forever` | SLURM jobs, `state/eval_submitted/`, `state/watcher_heartbeat` | tickets |
+
+Start each in `screen` (or `tmux`), so that it outlives your login:
+
+```bash
+# 1. on a login node of the cluster, in the swarm's directory. A screen lives on the login
+#    node that started it: note the node's name to come back to it (ssh to that node, screen -r evals)
+hostname
+screen -S evals
+bin/watch_evals.sh --forever           # Ctrl-a d detaches; it keeps running
+
+# 2. on the orchestrator host, in the swarm's directory
+screen -S swarm
+bin/swarm.sh status                    # check: configuration files, limits, no PAUSED, the watcher's last round
+bin/swarm.sh loop 2>&1 | tee -a state/swarm.log
+```
+
+**Pause and resume.** `touch state/pause_swarm`: the cycle in progress finishes, then the loop
+waits. It starts no cycle, takes in no results and makes no API call, and every minute it
+looks whether the file is still there. `rm state/pause_swarm`: it goes on where it stopped.
+While it waits, the watcher keeps submitting, the last cycle's evaluations finish, and the
+tables for the progress page stay up to date. The log and `bin/swarm.sh status` say PAUSED.
+
+* A cycle takes hours, so the pause can come long after you made the file. To stop sooner,
+  see the next paragraph.
+* To run exactly one more cycle, make the file while that cycle runs.
+* A loop started while the file exists waits at once.
+* Only `loop` reads the file; `bin/swarm.sh run` ignores it.
+
+**Stop at once.** Ctrl-C in the loop's screen. Nothing is lost: the same command resumes at
+the phase where it stopped (section 6.2).
+
+**What the loop waits out by itself:**
+
+* the last cycle's evaluations (`cycle.wait_for_results`);
+* the monthly limit, until the next calendar month;
+* API outages: each request is retried for about 40 minutes, then the loop waits
+  `poll_minutes` and tries again. The work in progress resumes; it is not recorded as failed;
+* your pause file.
+
+**What ends it, and needs you:**
+
+* the per-cycle or the total limit, an account without credit, or a rejected key: a
+  `STOPPED:` line says what to do;
+* a programming error: a Python traceback.
+
+Fix the cause, then start the same command again.
+
+**The watcher** with `--forever` never stops by itself.
+
+* It prints a line when the numbers of tickets change, the leaderboard each time the queue
+  empties, and every round that fails. `bin/submit_eval.sh` refuses, for example, after a
+  change to the container until `bin/check_cluster.sh` has passed again, or while a spectrum
+  of the store is missing. Fix the cause; the next round tries again by itself.
+* Each round it writes `state/watcher_heartbeat`. `bin/swarm.sh status` shows when its last
+  round was. While the loop waits for evaluations, its log line says so when the watcher has
+  missed three rounds or its last round failed.
+* A login node can be rebooted for maintenance, which ends its screens: start the watcher
+  again. Stopping it with Ctrl-C is safe; submitted jobs keep running.
+
+**Updating the code.** A running loop keeps the code it started with, and bash reads a
+script while it runs it, so a `git pull` that changes `bin/watch_evals.sh` can confuse a
+running watcher. So, with the pause file:
+
+```bash
+touch state/pause_swarm            # wait until the loop's log says PAUSED
+# Ctrl-C in both screens, then
+git pull
+bin/watch_evals.sh --forever       # in the watcher's screen
+bin/swarm.sh loop 2>&1 | tee -a state/swarm.log    # in the loop's screen: it waits, the file is still there
+rm state/pause_swarm
+```
+
+**The progress page** (section 8.1). The loop writes the page's tables into `state/progress/`
+after each cycle, and between cycles whenever they change (as evaluations finish), also while
+paused. Only Claude can upload them to the page.
 
 ## 7. What happens in a cycle
 
@@ -1110,7 +1203,7 @@ Read, in this order:
 Commands:
 
 ```bash
-bin/swarm.sh status            # cycle, spending, tickets, leaderboard
+bin/swarm.sh status            # configuration files, pause, cycle, spending, tickets, the watcher, leaderboard
 bin/swarm.sh codelib           # releases of the code library (catalog: workspace/codelib/CATALOG.md)
 bin/py.sh -m harness.promote leaderboard   # every result at every stage
 cat state/success.json                            # has the goal been met on sealed data?
@@ -1137,9 +1230,24 @@ cycle, and a table of every proposal, baseline and canary. It reads five tables 
 bin/py.sh -m swarm.progress --out /dev/shm/rvswarm_progress    # anywhere but workspace/
 ```
 
-The page does not update itself. After each cycle, and again when its evaluations have
-finished, ask Claude to update RV-Swarm Progress: it runs the export and uploads the five
-files to the page. The export includes evaluations that finished after their cycle, as
+`bin/swarm.sh loop` keeps a copy in `state/progress/` up to date: after each cycle, and between
+cycles whenever the tables change (as evaluations finish), also while it is paused.
+`state/progress/EXPORTED` holds the time of the latest export.
+
+The page does not update itself, and no script can update it: only Claude can upload files
+to it. A `claude -p` run started from a script cannot either, because it has no access to
+the page (tried on 2026-12-22). Two ways:
+
+* **Ask Claude**, after each cycle and again when its evaluations have finished: "update
+  RV-Swarm Progress". Claude uploads the tables in `state/progress/`, or exports them first
+  when the loop is not running.
+* **Leave it to a Claude Code session** that stays open, for example in a third screen on
+  the orchestrator host. Ask it to watch `state/progress/EXPORTED` and upload each new
+  export. It waits in a background shell, without using the model, and wakes up when the
+  file changes. The page is then a few minutes behind the swarm. If the session ends, the
+  page stops changing until you ask again.
+
+The export includes evaluations that finished after their cycle, as
 soon as their `DONE` is written. The swarm's registry receives them only when the next
 cycle starts (its first phase, `sync_results`), and the export does not change it. Each
 swarm needs a page of its own. The page holds sealed-stage results, so share it only with
@@ -1229,6 +1337,8 @@ people and never paste its numbers into the swarm.
   re-queue the baselines (`bin/py.sh -m harness.promote enqueue --alg baseline_pipeline`,
   ...). Do this if you ever suspect the injections have been learned.
 * **Re-run an algorithm**: `bin/py.sh -m harness.promote enqueue --alg <id> --stage full`.
+* **Pause** between cycles: `touch state/pause_swarm`; `rm state/pause_swarm` to go on
+  (section 6.5).
 * **Stop**: kill the loop. Nothing is lost.
 
 ## 10. How the evaluation resists reward hacking
@@ -1707,8 +1817,9 @@ repository (about 20 minutes; `--quick` leaves out the two mock cycles): the har
 self-test, the configuration checks, the code library, the spending caps and Batches API
 records, the implementation and toolsmith phases with a fake model, how the phases record
 their work so that a stop at any moment resumes correctly, the `costs` report and the
-digest's facts, the implementers' self-test on real test spectra, two whole mock cycles,
-and a mock cycle killed and resumed. `tests/README.md` lists what each covers. Run it before
+digest's facts, the loop (pause file, API outages, the export for the progress page), the
+implementers' self-test on real test spectra, two whole mock cycles, and a mock cycle killed
+and resumed. `tests/README.md` lists what each covers. Run it before
 and after every change to the code. The other items below were checked once, by hand, when
 the feature was built. The checks of 2026-11-22 listed there are now in `tests/swarm/`,
 except the rehearsal on the real `c001_P03`, which depended on the live state.
@@ -1816,6 +1927,24 @@ Tested here:
   registry, so the export showed them as waiting. It now reads finished runs the way
   `sync_results` does, without writing the registry. The eleventh check covers this, and
   it fails without the fix.
+* Running for weeks (2026-12-22, section 6.5), offline only, with fake cycles, a fake clock and
+  a stand-in for `bin/submit_eval.sh`. `tests/swarm/test_loop.py` (21 checks):
+  - the pause file stops the loop before the next cycle, also between cycles, and its removal
+    lets it go on; a configuration file broken while it is paused does not end it;
+  - outages are waited out, and the limits, an account without credit, a rejected key and
+    programming errors still end the loop;
+  - the export, and the watcher's heartbeat in the log and in `status`.
+
+  Other tests:
+  - in `test_implement.py`, an outage during a repair or a library run no longer rejects the
+    algorithm or ends the run without a release; it resumes;
+  - in `test_budget_stop.py`, a request without a connection gives up after 8 tries;
+  - in `test_reports.py`, the export writes only when the tables change;
+  - in `tests/cluster_check.sh`, `bin/watch_evals.sh --forever` keeps watching and retries a
+    failed round.
+
+  Each of these checks fails on the code before the change. Neither the loop nor the watcher
+  has yet run this way for real.
 
 Not tested here, because this container has no API key, no `sbatch`, no apptainer and no
 complete data set:

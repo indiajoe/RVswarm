@@ -294,6 +294,38 @@ check("reviews go out as one batch per round, the consult as its own",
 opt_prompt = next(u for k, t, u in llm.calls if k == "optimise")
 check("optimisation pass is told the resource request was already set", "already set the resource request" in opt_prompt)
 
+print("--- an API outage stops the work instead of recording it as failed")
+
+
+class Outage(FakeLLM):
+    """A FakeLLM whose API stops answering once: the first agent call whose tag starts with `outage_in`
+    raises ApiUnavailable (no answer through all its retries) after the agent has written something."""
+
+    def __init__(self, outage_in, **kw):
+        super().__init__(**kw)
+        self.outage_in = outage_in
+
+    def agent(self, role, system, user, toolset, max_turns, tag="", server_tools=None):
+        out = super().agent(role, system, user, toolset, max_turns, tag, server_tools)
+        if self.outage_in and tag.startswith(self.outage_in):
+            self.outage_in = None
+            raise L.ApiUnavailable(f"request {tag}#t5 failed after repeated retries")
+        return out
+
+
+llm = Outage("c001_fix:c001_U1", review={"c001_review:c001_U1#0": "fix"})
+try:
+    status = make_cycle(llm, "c001_U1")._implement_one("c001_U1")
+except L.ApiUnavailable:
+    status = "stopped"
+check("an API outage during a repair stops the cycle; the algorithm is not rejected", status == "stopped",
+      (status, logged[-2:]))
+llm.calls.clear()
+status = make_cycle(llm, "c001_U1")._implement_one("c001_U1")
+check("  once the API answers again the repair resumes and the algorithm is queued for screening",
+      status == "queued:screen" and short(llm.calls) == ["fix#0", "review#1", "numerics#1", "performance"],
+      (status, short(llm.calls)))
+
 print("--- the optimisation threshold and the resource request")
 for est, want_pass in ((0.5, False), (3.99, False), (4.0, True), (None, False)):
     pid = f"c001_E{str(est).replace('.', '')}"
@@ -611,6 +643,22 @@ check("stopped inside the continuation's first repair: redone with the same revi
       saved.get("stage") == "fixing" and saved.get("continues", {}).get("attempt") == entry["attempt"]
       and first[1] == f"c001_toolsmith_fix:{sub}#0" and "set aside at the end of cycle 1" in first[2]
       and "stopped before it finished" in first[2] and msg.startswith("toolsmith: released"), (msg, short(llm2.calls)))
+
+reg = lib_reg(["c002_U2", "c002_U3"])
+llm = Outage("c001_toolsmith")
+cyc = make_cycle(llm, lib=True, reg=reg)
+logged.clear()
+try:
+    cyc.toolsmith()
+    msg = logged[-1] if logged else ""
+except L.ApiUnavailable:
+    msg = "stopped"
+check("an API outage in the toolsmith's run stops the cycle; the run does not end without a release",
+      msg == "stopped", msg)
+llm.calls.clear()
+cyc, msg = run_toolsmith(llm, cyc.reg)
+check("  once the API answers again the run resumes and releases", msg.startswith("toolsmith: released"),
+      (msg, short(llm.calls)))
 
 print("--- batched calls with different roles (fake Batches API)")
 cfg = C.load_cfg()

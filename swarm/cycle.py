@@ -45,12 +45,15 @@ from harness import config as hconfig
 from harness import promote
 
 from . import codelib, prompts, registry
-from .llm import LLM, AccountExhausted, BudgetExceeded, Refused
+from .llm import LLM, AccountExhausted, BudgetExceeded, Refused, transient
 from .settings import ConfigError, load_cfg, write_local_cfg  # noqa: F401  (also used by transfer.py)
 from .tools import ROOT, WORKSPACE, Toolset, run_toy, toy_fingerprint
 
 STATE = ROOT / "state"
 STATE_FILE = STATE / "swarm_state.json"
+PAUSE_FILE = STATE / "pause_swarm"            # made and removed by a human: `loop` starts no cycle while it exists
+PROGRESS_DIR = STATE / "progress"             # the progress page's tables, refreshed by `loop` (RUNBOOK 8.1)
+WATCHER_HEARTBEAT = STATE / "watcher_heartbeat"   # written by bin/watch_evals.sh after each of its rounds
 PHASES = ["sync_results", "literature", "postmortem", "seminar", "propose", "classify", "debate",
           "moderate", "implement", "toolsmith", "crosspollinate", "digest", "submit"]
 RESULT_KEYS = ("status", "rms_raw_daily", "rms_null_daily", "min_transfer", "max_transfer",
@@ -438,7 +441,7 @@ class Cycle:
             self.llm.agent("literature", self.system, prompts.literature_prompt(lc["topics"], existing, bool(server)),
                            ts, lc["max_tool_turns"], tag=self.tag("literature"), server_tools=server)
         except Exception as e:                       # web tools unavailable for this account etc.
-            if isinstance(e, BudgetExceeded) or not server:
+            if isinstance(e, BudgetExceeded) or not server or transient(e):
                 raise
             log(f"literature: web tools failed ({type(e).__name__}: {e}); falling back to model memory")
             self.llm.agent("literature", self.system, prompts.literature_prompt(lc["topics"], existing, False),
@@ -1134,6 +1137,8 @@ class Cycle:
         except (BudgetExceeded, anthropic.AuthenticationError, anthropic.PermissionDeniedError):
             raise
         except Exception as e:                      # one broken implementation must not stop the cycle
+            if transient(e):                        # but an API outage must not reject it: the work is saved,
+                raise                               # and `loop` resumes it once the API answers again
             log(f"implement {pid}: {type(e).__name__}: {e}")
             review = {"verdict": "reject", "summary": f"orchestrator error: {type(e).__name__}: {e}"}
         if backup.exists() and not (review.get("verdict") == "pass" and toy_ok):
@@ -1409,6 +1414,8 @@ class Cycle:
         except (BudgetExceeded, anthropic.AuthenticationError, anthropic.PermissionDeniedError):
             raise
         except Exception as e:                          # the library must never stop the cycle
+            if transient(e):                            # an API outage does: the run resumes from its progress file
+                raise
             outcome = f"no release: orchestrator error {type(e).__name__}: {e}"
         if outcome.startswith("no release") and codelib.DEV.is_dir():
             kept = codelib.keep_attempt(self.n, f"# Not released (cycle {self.n})\n\n{outcome}\n")
@@ -1575,7 +1582,9 @@ def hold_reason(cfg: dict, st: dict) -> str | None:
         queued = len(list((STATE / "eval_queue").glob("*.json")))
         hint = (f" ({queued} not yet submitted: is bin/submit_eval.sh being run?)"
                 if queued and not (c.get("submit_command") or "").strip() else "")
-        return f"waiting for {len(pend)} evaluation(s){hint}: " + ", ".join(pend[:6]) + (" ..." if len(pend) > 6 else "")
+        note = watcher_note()
+        return (f"waiting for {len(pend)} evaluation(s){hint}: " + ", ".join(pend[:6]) + (" ..." if len(pend) > 6 else "")
+                + (f". Note: {note}" if note else ""))
     if mode == "all":                                             # a finished stage may still be promoted
         if "idle_since" not in st:
             st["idle_since"] = now
@@ -1584,6 +1593,37 @@ def hold_reason(cfg: dict, st: dict) -> str | None:
         if settle > 0:
             return f"all evaluations reported; allowing {settle / 60:.0f} more min for promotions to be queued"
     return None
+
+
+def heartbeat() -> dict | None:
+    """The last round of bin/watch_evals.sh as it wrote it into state/watcher_heartbeat (time, epoch, host,
+    rc, queued, submitted, every = its interval in minutes), plus its age in minutes; None if there is none."""
+    try:
+        hb = dict(kv.split("=", 1) for kv in WATCHER_HEARTBEAT.read_text().split() if "=" in kv)
+        hb["age_min"] = (time.time() - float(hb["epoch"])) / 60
+        return hb
+    except (OSError, KeyError, ValueError):
+        return None
+
+
+def watcher_note() -> str:
+    """A note for the log while evaluations are pending, when the watcher needs a human: its last round
+    failed, or it has missed three rounds. Empty when it is fine or has never run in this swarm (tickets
+    may be submitted by cron or cycle.submit_command instead)."""
+    hb = heartbeat()
+    if not hb:
+        return ""
+    where = f"on {hb.get('host', '?')}"
+    if hb.get("rc", "0") != "0":
+        return (f"bin/watch_evals.sh's last round failed (exit {hb['rc']}) {hb['age_min']:.0f} min ago {where}; "
+                "it tries again every round. Its screen says why")
+    try:
+        every = float(hb.get("every", 5))
+    except ValueError:
+        every = 5.0
+    if hb["age_min"] > max(15.0, 3 * every):
+        return f"bin/watch_evals.sh last ran a round {hb['age_min'] / 60:.1f} h ago {where}: is it still running?"
+    return ""
 
 
 def init() -> None:
@@ -1622,10 +1662,24 @@ def status() -> None:
     from .llm import Ledger
     led = Ledger(STATE / "ledger.jsonl", cfg["pricing"], cfg["budget"])
     s = led.spent(st["cycle"])
+    from .settings import LOCAL
+    overlay = os.environ.get("RVSWARM_SWARM_OVERLAY")
+    print("configuration: config/swarm.yaml" + (" + config/local_swarm.yaml" if LOCAL.exists() else "")
+          + (f" + {overlay} (RVSWARM_SWARM_OVERLAY)" if overlay else ""))
+    if PAUSE_FILE.exists():
+        since = time.strftime("%Y-%m-%d %H:%M", time.localtime(PAUSE_FILE.stat().st_mtime))
+        print(f"PAUSED: {PAUSE_FILE.relative_to(ROOT)} exists (since {since}); `loop` starts no cycle until it is removed")
     print(f"cycle {st['cycle']}; phases done: {st['done'] or 'none'}")
     print(f"spent: cycle ${s['cycle']:.2f} / month ${s['month']:.2f} / total ${s['total']:.2f}  limits {cfg['budget']}")
     print(f"tickets: {len(list((STATE / 'eval_queue').glob('*.json')))} queued, "
           f"{len(list((STATE / 'eval_submitted').glob('*.json')))} submitted")
+    hb = heartbeat()
+    print("evaluation watcher: " + (f"last round {hb['age_min']:.0f} min ago on {hb.get('host', '?')} (exit "
+                                    f"{hb.get('rc', '?')}, every {hb.get('every', '?')} min)" if hb else
+                                    f"no rounds recorded in {WATCHER_HEARTBEAT.relative_to(ROOT)}"))
+    made = read(PROGRESS_DIR / "EXPORTED").strip()
+    print("progress tables: " + (f"{PROGRESS_DIR.relative_to(ROOT)}/, exported {made}" if made else
+                                 "not exported by `loop` yet"))
     print(read(STATE / "success.json"))
     lb = WORKSPACE / "registry" / "LEADERBOARD.md"
     print(read(lb, 6000))
@@ -1797,21 +1851,51 @@ def main(argv=None) -> None:
         _run_or_loop(a)
 
 
-def _run_or_loop(a) -> None:
+def export_progress() -> None:
+    """Refresh the progress page's tables in state/progress/ if they changed (RUNBOOK 8.1). It only reads
+    the swarm's files, so it runs while the loop is paused too. A failure is logged; it never stops the loop."""
     try:
-        if a.cmd == "run":
-            Cycle().run(a.only)
-            return
-        while True:
-            cfg, st = load_cfg(), load_state()
+        from . import progress                    # progress imports this module, so import it here
+        if progress.write(PROGRESS_DIR, only_if_changed=True):
+            log(f"progress tables exported to {PROGRESS_DIR.relative_to(ROOT)}/ for the progress page")
+    except Exception as e:
+        log(f"progress tables not exported: {type(e).__name__}: {e}")
+
+
+def _loop() -> None:
+    """Cycle after cycle until a deliberate stop (RUNBOOK 6.2 and 6.5). Before each cycle: wait while the
+    human's pause file exists; take in finished evaluations; wait while hold_reason says so. The monthly
+    limit and API outages are waited out; everything else ends the loop."""
+    paused, exported = False, 0.0
+    poll = max(0.01, load_cfg()["cycle"].get("poll_minutes", 15)) * 60
+    while True:
+        # the pause file first: while it exists the loop reads nothing, not even the configuration,
+        # which the human may be editing in the meantime
+        if PAUSE_FILE.exists():
+            if not paused:
+                log(f"PAUSED: {PAUSE_FILE.relative_to(ROOT)} exists, so no cycle starts. Evaluations go on, and so does "
+                    "the export for the progress page. Remove the file to continue.")
+                paused = True
+            if time.time() - exported >= poll:
+                export_progress()
+                exported = time.time()
+            time.sleep(min(60.0, poll))
+            continue
+        if paused:
+            log(f"RESUMED: {PAUSE_FILE.relative_to(ROOT)} was removed")
+            paused = False
+        cfg, st = load_cfg(), load_state()
+        poll = max(0.01, cfg["cycle"].get("poll_minutes", 15)) * 60
+        try:
             if st.get("last_finished") and not st["done"]:        # between cycles
                 c = Cycle()
                 c.sync_results()
                 c.submit()
+                export_progress()
                 why = hold_reason(cfg, st)
                 if why:
                     log(why)
-                    time.sleep(max(0.01, cfg["cycle"].get("poll_minutes", 15)) * 60)
+                    time.sleep(poll)
                     continue
             try:
                 Cycle().run()
@@ -1820,6 +1904,22 @@ def _run_or_loop(a) -> None:
                     raise
                 log(f"PAUSED: {e}. Resuming when the calendar month changes (or raise the limit).")
                 time.sleep(6 * 3600)
+                continue
+            export_progress()
+        except Exception as e:
+            if not transient(e):
+                raise
+            log(f"the API did not answer ({type(e).__name__}: {e}). The work so far is saved; trying again in "
+                f"{poll / 60:.0f} min.")
+            time.sleep(poll)
+
+
+def _run_or_loop(a) -> None:
+    try:
+        if a.cmd == "run":
+            Cycle().run(a.only)
+            return
+        _loop()
     except AccountExhausted as e:
         log(f"STOPPED: {e}. State is saved; add credit to the account (Claude Console, Billing) and "
             "re-run the same command to continue.")
@@ -1832,6 +1932,12 @@ def _run_or_loop(a) -> None:
         log(f"STOPPED: the API rejected the credentials or the account limit was reached ({e}). "
             "State is saved; fix the key / limit and re-run to continue.")
         sys.exit(3)
+    except Exception as e:                    # `run` only: `loop` waits an outage out itself
+        if not transient(e):
+            raise
+        log(f"STOPPED: the API did not answer ({type(e).__name__}: {e}). The work so far is saved; run the same "
+            "command again later.")
+        sys.exit(2)
 
 
 if __name__ == "__main__":

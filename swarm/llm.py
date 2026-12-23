@@ -43,6 +43,20 @@ class Refused(RuntimeError):
     pass
 
 
+class ApiUnavailable(RuntimeError):
+    """One request failed through all its retries (about 40 minutes): the API could not be reached, was
+    overloaded or failing on its side, or kept rate-limiting. Nothing is billed for a failed request."""
+
+
+def transient(e: BaseException) -> bool:
+    """A failure of the API that passes by itself: ApiUnavailable, or what the SDK raises when the
+    service cannot be reached (connection errors, time-outs), rate-limits, or fails on its side (5xx,
+    overloaded). Phases pass these on instead of recording the work as failed, so that the work resumes
+    later; `loop` waits and tries again."""
+    return (isinstance(e, (ApiUnavailable, anthropic.APIConnectionError, anthropic.RateLimitError))
+            or (isinstance(e, anthropic.APIStatusError) and e.status_code >= 500))
+
+
 def _out_of_credit(e: anthropic.APIStatusError) -> bool:
     # HTTP 400 "Your credit balance is too low to access the Anthropic API. ..."
     text = f"{e} {getattr(e, 'api_message', '') or ''}".lower()
@@ -165,7 +179,7 @@ class LLM:
             except (anthropic.APIConnectionError, anthropic.APITimeoutError):
                 time.sleep(min(600, 20 * 2 ** attempt))
         else:
-            raise RuntimeError(f"request {tag} failed after repeated retries")
+            raise ApiUnavailable(f"request {tag} failed after repeated retries")
         self.ledger.add(msg.model, msg.usage, role, tag, self.cycle)
         if msg.stop_reason == "refusal":
             cat = getattr(getattr(msg, "stop_details", None), "category", None)

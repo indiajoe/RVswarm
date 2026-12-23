@@ -37,6 +37,7 @@ run budget_stop   "$PY" tests/swarm/test_budget_stop.py
 run implement     "$PY" tests/swarm/test_implement.py
 run phases        "$PY" tests/swarm/test_phases.py
 run reports       "$PY" tests/swarm/test_reports.py
+run loop          "$PY" tests/swarm/test_loop.py
 run harness       tests/selftest.sh
 run cluster       tests/cluster_check.sh
 run toy           tests/toy_check.sh

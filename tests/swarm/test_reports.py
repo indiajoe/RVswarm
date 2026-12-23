@@ -250,4 +250,25 @@ except SystemExit:
 check("progress: refuses to write into workspace/ (sealed results are for the humans only)",
       refused and not (C.WORKSPACE / "progress").exists())
 
+# the copy `loop` keeps in state/progress/: written only when the tables changed, each file swapped in
+# whole, EXPORTED (the time of the export) last
+exp = tmp / "state" / "progress"
+first = P.write(exp, only_if_changed=True)
+texts = {f.name: f.read_text() for f in exp.glob("*.json")}
+stamp = (exp / "EXPORTED").read_text() if (exp / "EXPORTED").exists() else ""
+mtime = (exp / "EXPORTED").stat().st_mtime_ns if stamp else 0
+again = P.write(exp, only_if_changed=True)
+check("progress for loop: the first export writes the five tables and EXPORTED; with nothing changed the next "
+      "writes nothing",
+      first is not None and again is None and len(texts) == 5 and stamp.strip().endswith("Z")
+      and {f.name: f.read_text() for f in exp.glob("*.json")} == texts
+      and (exp / "EXPORTED").stat().st_mtime_ns == mtime and not list(exp.glob(".*")),
+      (first, again, sorted(texts), stamp, sorted(p.name for p in exp.iterdir())))
+(C.WORKSPACE / "results" / "c002_P05" / "screen_01" / "DONE").write_text("")     # its evaluation finishes
+third = P.write(exp, only_if_changed=True)
+p5 = next((r for r in json.loads((exp / "algorithms.json").read_text())["rows"] if r["id"] == "c002_P05"), {})
+check("progress for loop: a finished evaluation changes the tables, so they are written again, with EXPORTED",
+      third is not None and p5.get("outcome") == "Promoted to full"
+      and (exp / "EXPORTED").stat().st_mtime_ns != mtime, (third, p5.get("outcome")))
+
 finish(tmp)

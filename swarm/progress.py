@@ -3,7 +3,8 @@
     bin/py.sh -m swarm.progress --out DIR
 
 writes one JSON file per table into DIR, each {"rows": [...], "meta": [...]}, the form the
-dashboard reads:
+dashboard reads, and then DIR/EXPORTED with the time of the export. `bin/swarm.sh loop` keeps a
+copy in state/progress/ up to date: after each cycle, and between cycles whenever the tables changed.
 
   algorithms.json  every proposal, baseline and canary: cycle, family, outcome, the result of each
                    stage (effective RMS, ratio to the pipeline, smallest planet transfer, gate) and
@@ -269,12 +270,29 @@ def build() -> dict[str, list[dict]]:
             "facts": [{"name": n, "value": v, "unit": u, "meaning": m} for n, v, u, m in facts]}
 
 
-def write(out: Path) -> dict[str, int]:
+def _comparable(tables: dict) -> dict:
+    """The tables as two exports compare: plain JSON values, without the time of export."""
+    t = json.loads(json.dumps(tables, allow_nan=False))
+    t["facts"] = [r for r in t.get("facts", []) if r.get("name") != "exported"]
+    return t
+
+
+def write(out: Path, only_if_changed: bool = False) -> dict[str, int] | None:
+    """Write one JSON file per table into `out`, each swapped in whole, then `EXPORTED`, the time of the
+    export, last: when EXPORTED changes, a complete set is there. With only_if_changed (as `loop` calls it,
+    every poll), nothing is written and None returned if the tables are those already in `out`."""
     out = Path(out).resolve()
     ws = config.WORKSPACE.resolve()
     if out == ws or ws in out.parents:
         raise SystemExit("refusing to write into workspace/: the tables hold sealed-data results, for humans only")
     tables = build()
+    if only_if_changed and (out / "EXPORTED").exists():
+        try:
+            old = {name: json.loads((out / f"{name}.json").read_text())["rows"] for name in tables}
+            if _comparable(old) == _comparable(tables):
+                return None
+        except (OSError, ValueError, KeyError, TypeError):    # missing or damaged: write them again
+            pass
     made = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     meta = [{"label": "progress.py", "value": Path(__file__).read_text(), "type": "code", "lang": "python"},
             {"label": "Input", "value": "workspace/registry/registry.json, workspace/results/<algorithm>/<run>/"
@@ -284,7 +302,10 @@ def write(out: Path) -> dict[str, int]:
             {"label": "Made", "value": made}]
     out.mkdir(parents=True, exist_ok=True)
     for name, rows in tables.items():
-        (out / f"{name}.json").write_text(json.dumps({"rows": rows, "meta": meta}, indent=1, allow_nan=False))
+        part = out / f".{name}.json.part"
+        part.write_text(json.dumps({"rows": rows, "meta": meta}, indent=1, allow_nan=False))
+        part.replace(out / f"{name}.json")
+    (out / "EXPORTED").write_text(made + "\n")
     return {name: len(rows) for name, rows in tables.items()}
 
 

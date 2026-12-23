@@ -24,7 +24,7 @@ and the rules the code relies on. How to set up, run and steer a swarm is in
 
 | module | what it does | start reading at |
 |---|---|---|
-| `swarm/cycle.py` | the research cycle: the `Cycle` class with one method per phase, the driver (`run`, `loop` with `hold_reason`), `init`, `status`, `costs`, the command line (`main`) and shared helpers (`front_matter`, `pdir`, `spec_text`, `refresh_results`, `swarm_lock`, `load_state`/`save_state`) | `PHASES`, `Cycle.run` |
+| `swarm/cycle.py` | the research cycle: the `Cycle` class with one method per phase, the driver (`run`, `loop` = `_loop` with `hold_reason`), `init`, `status`, `costs`, the command line (`main`) and shared helpers (`front_matter`, `pdir`, `spec_text`, `refresh_results`, `swarm_lock`, `load_state`/`save_state`) | `PHASES`, `Cycle.run` |
 | `swarm/llm.py` | the only gateway to the API: `call`, `call_many` and `call_set` (Batches API when enabled), `agent` (tool loop). `Ledger` prices every response into `state/ledger.jsonl` and checks the budget before each request | module docstring |
 | `swarm/prompts.py` | every prompt, as plain functions returning text. The system prompt carries `workspace/docs/` | `system_prompt` |
 | `swarm/settings.py` | reads `config/swarm.yaml` and its overlays; refuses unknown settings | `load_cfg` |
@@ -51,7 +51,12 @@ and the rules the code relies on. How to set up, run and steer a swarm is in
 
 `loop` starts the next cycle when `hold_reason` allows. It waits for the minimum gap between
 cycles, for evaluations still pending (`cycle.wait_for_results`, at most `max_days_waiting`) and
-for a settling time in which finished stages can still be promoted.
+for a settling time in which finished stages can still be promoted. Before each cycle it also
+waits while the human's pause file `state/pause_swarm` exists. It waits out the monthly limit and
+API outages (`llm.transient`). After each cycle, and whenever the tables change between cycles,
+it refreshes the progress page's tables in `state/progress/`. All of this is in `_loop`. Its log
+line while waiting mentions the watcher (`bin/watch_evals.sh`) when that has stopped or failed,
+which it reads from `state/watcher_heartbeat`.
 
 Where to find a rule:
 
@@ -67,7 +72,8 @@ Where to find a rule:
 ## Rules the code relies on
 
 1. **The swarm cannot influence evaluation.** Agents write only inside `workspace/`, never in `results/`. From the swarm, the harness takes only an algorithm directory and a ticket. Changes to `harness/`, `bin/submit_*.sh` or `config/harness.yaml` are integrity changes.
-2. **Every phase can be stopped at any moment and resumed.** Stops include a crash, `kill -9`, the spending cap and an account out of credit.
+2. **Every phase can be stopped at any moment and resumed.** Stops include a crash, `kill -9`, the spending cap, an account out of credit and an API outage.
+   - A catch-all that records work as failed (one implementation, a library run) must first re-raise the budget stops and the outages that `llm.transient` recognises, so that the work resumes instead.
    - On entry, a phase looks at what it has already produced: a file (`SPEC.md`, `SELECTION.md`, a seminar) or a registry entry.
    - Save the registry and the state first, and write the file that marks a step as done last.
    - Each set of replies is recorded before the next request is sent. One exception remains: a seminar keeps its first round in memory until the minutes are written, so a stop in between repeats that topic's discussion.
@@ -102,7 +108,7 @@ says what each test covers. By rule above:
 | rule | tests |
 |---|---|
 | 1 | `selftest.sh` (canary cheaters, forbidden code, results passed between runs); `cluster_check.sh` (the container command, the pre-flight check, the refusals of `submit_eval.sh`) |
-| 2 | `test_phases.py`, `test_implement.py`, `test_budget_stop.py`, `mock_resume.sh` |
+| 2 | `test_phases.py`, `test_implement.py`, `test_budget_stop.py`, `test_loop.py`, `mock_resume.sh` |
 | 5 | `test_config.py` |
 | 7 | `test_codelib.py` |
 | the whole flow | `mock_cycles.sh` |

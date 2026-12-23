@@ -123,4 +123,28 @@ RVSWARM_ALLOW_UNSANDBOXED=1 SLURM_JOB_ID=77 bash bin/eval_job.sbatch no_such_alg
 rc=$?
 check "a harness failure fails the job; it ran in this clone and its working directory is removed" \
   $([ $rc != 0 ] && [ -d workspace/results/no_such_alg ] && [ -d state/scratch ] && [ ! -e state/scratch/job_77 ]; echo $?)
+
+# --- bin/watch_evals.sh, with a stand-in for bin/submit_eval.sh (tested above) that exits with $FAKE_RC.
+#     A watcher still running is stopped by timeout (124); its output goes to a file, since the sleep it
+#     leaves behind would keep a $(...) waiting for a minute.
+cp bin/submit_eval.sh "$F/submit_eval.sh.real"
+printf '#!/bin/sh\nexit "${FAKE_RC:-0}"\n' > bin/submit_eval.sh
+rm -f state/eval_queue/*.json state/eval_submitted/*.json state/watcher_heartbeat
+W="$F/watch.out"
+timeout 60 bin/watch_evals.sh 1 > "$W" 2>&1; rc=$?
+check "watcher: with nothing queued or running it stops after one round, and the round is in its heartbeat" \
+  $([ $rc = 0 ] && grep -q "nothing queued or running" "$W" \
+    && grep -q "^time=.* epoch=[0-9]* host=.* rc=0 queued=0 submitted=0 every=1$" state/watcher_heartbeat; echo $?)
+FAKE_RC=1 timeout 60 bin/watch_evals.sh 1 > "$W" 2>&1; rc=$?
+check "watcher: a failed round stops it (exit 1); the heartbeat says the round failed" \
+  $([ $rc = 1 ] && grep -q " rc=1 " state/watcher_heartbeat; echo $?)
+timeout 8 bin/watch_evals.sh --forever 1 > "$W" 2>&1; rc=$?
+check "watcher --forever: with nothing queued or running it keeps watching for new tickets" \
+  $([ $rc = 124 ] && grep -q "looking for new tickets every 1 min" "$W" && grep -q " rc=0 " state/watcher_heartbeat; echo $?)
+FAKE_RC=1 timeout 8 bin/watch_evals.sh --forever 1 > "$W" 2>&1; rc=$?
+check "watcher --forever: a failed round is reported and tried again the next round" \
+  $([ $rc = 124 ] && grep -q "failed (exit 1); trying again in 1 min" "$W" && grep -q " rc=1 " state/watcher_heartbeat; echo $?)
+timeout 60 bin/watch_evals.sh --forever 0 > "$W" 2>&1; rc=$?
+check "watcher: an interval that is not a whole number of minutes from 1 is refused" $([ $rc = 2 ]; echo $?)
+cp "$F/submit_eval.sh.real" bin/submit_eval.sh
 finish
