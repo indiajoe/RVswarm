@@ -653,7 +653,7 @@ nothing has to be submitted.
 | numerical analyst, performance engineer, 1-hour cache | not yet written | yes | yes | yes |
 | reviews batched, optimisation threshold, code library | no | only after the resume: `c001_P03`'s consult and the first library run | yes, after a library run that continues `c001` | yes |
 | spending cap (USD) | 270 | 180 (the account held 192.17), then 230 to finish | 200 for the cycle | 1 200 per cycle |
-| cost (USD; section 11.2) | 147.68 | 204.32 | to be measured (150 to 170 expected) | about 360 per cycle expected (section 11.3) |
+| cost (USD; section 11.2) | 147.68 | 204.32 | to be measured (150 to 170 expected) | about 290 per cycle expected (section 11.3) |
 
 Each kind of call runs at full size, so its cost per unit carries over to the full run.
 The first trial is kept read-only in `trials/trial1_2026-11-15/`; its cost report is
@@ -826,7 +826,7 @@ proposers keep their ids, notebooks and histories; the other 14 are new. What di
 `config/swarm.yaml` is in `config/local_swarm.yaml` (not in git):
 
 * limits of 600 USD per cycle and 7500 per month and in total. The ledger held 602.96 USD, so
-  6,897 are left: about 19 cycles at 360 (section 11.3);
+  6,897 are left: about 23 cycles at 290 (section 11.3);
 * two implementations at a time (section 4.0);
 * no refreshes by the librarian: the library was updated by hand on 2026-12-23 (section 6.4).
 
@@ -1107,8 +1107,8 @@ paused. Only Claude can upload them to the page.
 | `classify` | registrar (routine) | family id, novelty score; new families when warranted |
 | `debate` | 3 skeptics review, the proposer revises; repeated `cycle.debate_rounds` (5) times (reasoning) | per-round critiques and drafts, final `SPEC.md`, `DEBATE_SUMMARY.md` |
 | `moderate` | 2 moderators rank; a fixed rule applies quotas | `SELECTION.md`: 12 ideas, redirects, seminar topics |
-| `implement` | implementer with file tools, toy self-test and the code library; then a code reviewer and a numerical analyst (one batch), up to 4 fix rounds; then a performance engineer (engineer tier) and, if the CPU time at stake reaches `optimise_min_core_hours`, one optimisation pass with a fresh review (implementer tier) | code + notes + `REVIEW.md`; ticket for the cluster |
-| `toolsmith` | toolsmith (engineer tier) with file tools and the library's tests; then a code reviewer and a numerical analyst of the library (implementer tier, one batch), up to 2 repair rounds; only when at least 2 implementations passed review since the last release, or to continue the version the last run set aside | the next release of `workspace/codelib/` (section 7.1) |
+| `implement` | implementer with file tools, toy self-test and the code library; then a code reviewer and a numerical analyst (one batch), up to 4 fix rounds; then a performance engineer (engineer tier) and, if the CPU time at stake reaches `optimise_min_core_hours`, one optimisation pass with a fresh review (reviewer tier) | code + notes + `REVIEW.md`; ticket for the cluster |
+| `toolsmith` | toolsmith (engineer tier) with file tools and the library's tests; then a code reviewer and a numerical analyst of the library (reviewer tier, one batch), up to 2 repair rounds; only when at least 2 implementations passed review since the last release, or to continue the version the last run set aside | the next release of `workspace/codelib/` (section 7.1) |
 | `crosspollinate` | synthesist (reasoning); every 3rd cycle after the independent phase | briefs addressed to specific proposers |
 | `digest` | reporter (clerical) | one-page summary for you |
 | `submit` | none | runs `submit_command` if configured |
@@ -1167,16 +1167,19 @@ How your design points are implemented:
   report. Requests for harness-side changes land in `workspace/diagnostic_requests/`
   for you to act on (or not).
 * **Cheaper models for simpler work**: classification and minutes use Sonnet 5.5,
-  digests use Haiku 5.5; the performance engineer and the toolsmith use Opus 5.6 (the
-  `engineer` tier: Opus 5.5 from 2026-11-27, Opus 5.6 from cycle 5); proposing, critique,
-  moderation, post-mortems, implementation and review use Fable 5.2. Change any of this
-  under `models:` and `roles:` in `config/swarm.yaml`; the next cycle uses it. Opus costs
-  half as much per token as Fable 5.2 (cache reads cost the same). It gets only work whose
-  result is bounded or reviewed afterwards, because Opus 5.5 scored below Fable 5.2 on
-  Artificial Analysis's index. Opus 5.6 no longer does (at `xhigh` it equals Fable 5.2 at
-  `max`; index v5.1, 2026-12-21). Whether the implementer (about three quarters of an
-  implementation's cost) can move too should be measured, for example by implementing
-  trial 2's five specifications again on Opus and comparing the pairs, not assumed.
+  digests use Haiku 5.5. The implementers (tier `implementer`), the performance engineer and
+  the toolsmith (tier `engineer`) use Opus 5.6 from cycle 5. Until cycle 4 the implementers
+  used Fable 5.2, the other two Opus 5.5. All proposing, critique, moderation and
+  post-mortems (tier `reasoning`) and all reviews of code (tier `reviewer`) use Fable 5.2, so
+  the code that Opus writes is judged by another model. To move a kind of work, change its line
+  under `models:` in `config/swarm.yaml`; the next cycle uses it. A new model also needs its
+  prices under `pricing:`, and Fable, Opus and Sonnet models a place in `FALLBACK_MODELS`
+  (`swarm/llm.py`). The reason for the move: Opus 5.6 costs half as much per token as Fable
+  5.2 (cache reads cost the same) and leads it on Artificial Analysis's coding benchmark (51 %
+  against 49 % on FrontierCode-AA 2.0) and index (65 against 62; v5.1, both models at `max`,
+  2026-12-21). The implementers run at `high`. Whether their code is as good shows in the
+  repair rounds, the review verdicts and the cost per implementation from cycle 5 on,
+  against cycles 2 to 4 (`bin/swarm.sh costs`).
 
 ### 7.1 The code library
 
@@ -1720,7 +1723,7 @@ The orchestrator worked for 16 h 20 min:
 
 Per swarm, with 24 proposers, 5 debate rounds and 12 implementations:
 
-    cost of a cycle  =  4.5 USD x proposals  +  17 USD x implementations  +  overheads
+    cost of a cycle  =  4.5 USD x proposals  +  11 USD x implementations  +  overheads
 
 The per-unit numbers come from trial 2 (section 11.2), the literature refresh from trial 1.
 
@@ -1731,17 +1734,19 @@ The per-unit numbers come from trial 2 (section 11.2), the literature refresh fr
   - Rounds 3 to 5 assume that 30 % of the open proposals settle in each round, as in
     trial 2's second round.
   - If none settled, it would be 6.3 USD; if 60 % did (trial 1), 3.6.
-* **17 USD per implementation** (12 to 25), with its reviews, repairs and performance
-  consult. This is trial 2's five implementations priced under the settings changed since
-  it ran.
+* **11 USD per implementation** (7.5 to 16), with its reviews, repairs and performance
+  consult. With implementers on Fable 5.2 it was 17 USD (12 to 25): trial 2's five
+  implementations priced under the settings changed since it ran.
   - As run they cost 29 USD on average, and 25 without the numerical analyst's cut-off
     replies.
   - The implementer's own turns are 14 of the 17 USD. Most of that is the model's
     reasoning: output tokens cost five times as much as input, and the final code and notes
     are only 9 to 18 % of what the implementers wrote.
   - What the code library saves is not included.
-
-  **Trial 3 measures the 17 USD (section 6.0).**
+  - From cycle 5 the implementers run on Opus 5.6. Their own calls cost 10.95 USD per
+    implementation in cycles 2 to 4 (15 implementations); the same tokens at Opus prices cost
+    5.94, which is 54 %. That turns the 14 USD into 7.6 and the 17 into 11. It assumes that
+    Opus 5.6 needs as many tokens as Fable 5.2 did. **Cycle 5 measures it.**
 * **Overheads, about 50 USD** (35 to 70):
 
   | item | cost (USD) |
@@ -1756,10 +1761,10 @@ The per-unit numbers come from trial 2 (section 11.2), the literature refresh fr
 
 | | proposals | implementations | expected cost (USD) |
 |---|---|---|---|
-| a normal cycle | 24 | 12 | about 360 (range 260 to 530) |
-| cycle 1 (adds 6 reproductions; no literature build while the curated library is in place) | 30 | 18 | about 470 (range 340 to 690) |
+| a normal cycle | 24 | 12 | about 290 (range 210 to 410) |
+| cycle 1 (adds 6 reproductions; no literature build while the curated library is in place) | 30 | 18 | about 355 (range 260 to 520) |
 
-At 25 USD per implementation a normal cycle would cost about 460 USD.
+At 16 USD per implementation a normal cycle would cost about 350 USD.
 
 Later cycles carry more history in each prompt, so expect the cost per cycle to drift
 upwards over the run. The upper ends of the ranges allow for that.
@@ -1779,18 +1784,18 @@ six months.
 
 | per swarm | cycles in 6 months | cost per cycle (USD) | six months (USD) |
 |---|---|---|---|
-| slow, cheap | 90 | 260 | 23 400 |
-| expected | 120 | 360 | 43 200 |
-| fast, expensive | 180 | 530 | 95 400 (stops at the 66 000 limit) |
+| slow, cheap | 90 | 210 | 18 900 |
+| expected | 120 | 290 | 34 800 |
+| fast, expensive | 180 | 410 | 73 800 (stops at the 66 000 limit) |
 
 | three swarms | six months (USD) |
 |---|---|
-| slow, cheap | 70 200 |
-| expected | about 130 000 |
+| slow, cheap | 56 700 |
+| expected | about 104 000 |
 | upper bound enforced by the limits | 198 000 |
 
-So the expected spending is about 65 % of the budget, or about 83 % if an implementation
-stays at 25 USD. The limits in
+So the expected spending is about 52 % of the budget, or about 63 % if an implementation
+costs 16 USD. The limits in
 `config/swarm.yaml` (66 000 USD in total and 11 000 USD per month for each swarm)
 guarantee that the three ledgers together cannot pass 198 000 USD. The remaining 2 000
 USD covers overshoot of work in flight and the difference between the ledger and the

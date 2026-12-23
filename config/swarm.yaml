@@ -6,7 +6,8 @@
 # =============================================================================
 models:
   reasoning: claude-fable-5-2      # proposers, skeptics, moderators, post-mortems, seminars, synthesis
-  implementer: claude-fable-5-2    # writes and reviews algorithm code (a wrong implementation kills a good idea)
+  implementer: claude-opus-5-6     # writes the algorithm code, which is tested and reviewed afterwards
+  reviewer: claude-fable-5-2       # reviews that code and the code library (a wrong implementation kills a good idea)
   engineer: claude-opus-5-6        # performance engineer and toolsmith: work that is checked and reviewed afterwards
   routine: claude-sonnet-5-5       # classification, seminar minutes
   clerical: claude-haiku-5-5       # digests and other reporting
@@ -27,20 +28,20 @@ roles:
   postmortem:      {model: reasoning,   effort: high,   max_tokens: 32000}
   seminar:         {model: reasoning,   effort: medium, max_tokens: 8000}
   crosspollinate:  {model: reasoning,   effort: high,   max_tokens: 32000}
-  implement:       {model: implementer, effort: high,   max_tokens: 64000}
-  review:          {model: implementer, effort: high,   max_tokens: 96000}   # longest reply in trial 2: 29000
-  numerics:        {model: implementer, effort: high,   max_tokens: 96000}   # numerical analyst (skeptic of the code); trial 2: 35000-56000
-  # The engineer tier does only work whose result is bounded or reviewed: the engineer's estimate
-  # only gates the optimisation pass and sets resources within the harness caps; the toolsmith's
-  # code is released only after the checks and the implementer-tier reviewers. xhigh for the
-  # toolsmith, the long agentic job. Opus 5.5 did this work until cycle 4 because it scored below
-  # Fable 5.2 on Artificial Analysis's index. Opus 5.6 costs the same as Opus 5.5 (half of Fable
-  # 5.2 per token; cache reads the same) and no longer does: high 61, xhigh 62, max 65, against 62
-  # for Fable 5.2 max and 55 for Opus 5.5 max (index v5.1, 2026-12-21). Whether the implementer
-  # can move too is to be measured, not assumed.
+  implement:       {model: implementer, effort: high,   max_tokens: 128000}  # longest reply in trial 1: 59000
+  review:          {model: reviewer,    effort: high,   max_tokens: 96000}   # longest reply in trial 2: 29000
+  numerics:        {model: reviewer,    effort: high,   max_tokens: 96000}   # numerical analyst (skeptic of the code); trial 2: 35000-56000
+  # The engineer tier's work is bounded or reviewed as well: the engineer's estimate only gates the
+  # optimisation pass and sets resources within the harness caps; the toolsmith's code is released
+  # only after the checks and the reviewers. xhigh for the toolsmith, the long agentic job.
+  # For cycle 5 (2026-12-23) Opus 5.6 took over here from Opus 5.5 and, as the implementer, from
+  # Fable 5.2. It costs half as much per token as Fable 5.2 (cache reads the same) and leads it on
+  # Artificial Analysis's index (65 against 62, both at max; v5.1) and coding benchmark. Reviews
+  # stay on Fable 5.2, so that another model judges the code. Before moving more, compare repair
+  # rounds, verdicts and cost per implementation with cycles 2 to 4 (`bin/swarm.sh costs`).
   performance:     {model: engineer,    effort: high,   max_tokens: 32000}   # performance engineer (CPU time)
   toolsmith:       {model: engineer,    effort: xhigh,  max_tokens: 128000}  # builds the code library (codelib: below)
-  codelib_review:  {model: implementer, effort: high,   max_tokens: 96000}   # code reviewer and numerical analyst of the library
+  codelib_review:  {model: reviewer,    effort: high,   max_tokens: 96000}   # code reviewer and numerical analyst of the library
   classify:        {model: routine,     effort: low,    max_tokens: 4000}
   minutes:         {model: routine,     effort: medium, max_tokens: 8000}
   digest:          {model: clerical,    effort: medium, max_tokens: 8000}
@@ -75,7 +76,7 @@ pricing:
 # Limits for THIS swarm. Three independent swarms share 200 000 USD over six months, so
 # each gets a third: 3 x 66 000 = 198 000. See RUNBOOK section 11.
 budget:                      # the orchestrator stops cleanly when any limit is reached
-  usd_per_cycle: 1200        # a normal cycle is expected near 360; cycle 1 near 470 (RUNBOOK 11.3)
+  usd_per_cycle: 1200        # a normal cycle is expected near 290; cycle 1 near 355 (RUNBOOK 11.3)
   usd_per_month: 11000       # reached -> pauses until the next calendar month
   usd_total: 66000
 

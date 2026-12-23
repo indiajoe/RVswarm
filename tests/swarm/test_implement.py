@@ -666,9 +666,9 @@ check("config: threshold 4 core-hours, batched reviews, library on, toolsmith ro
       cfg["cycle"]["optimise_min_core_hours"] == 4 and cfg["api"]["batch_reviews"] is True
       and cfg["codelib"]["enabled"] is True and cfg["roles"]["codelib_review"]["max_tokens"] == 96000)
 tier = lambda role: cfg["models"][cfg["roles"][role]["model"]]
-check("models: performance engineer and toolsmith on Opus 5.6 (toolsmith at xhigh); implementer and all reviewers on Fable 5.2",
-      tier("performance") == tier("toolsmith") == "claude-opus-5-6" and cfg["roles"]["toolsmith"]["effort"] == "xhigh"
-      and all(tier(r) == "claude-fable-5-2" for r in ("implement", "review", "numerics", "codelib_review")),
+check("models: implementer, performance engineer and toolsmith on Opus 5.6 (toolsmith at xhigh); proposers, skeptics and all reviewers on Fable 5.2",
+      all(tier(r) == "claude-opus-5-6" for r in ("implement", "performance", "toolsmith")) and cfg["roles"]["toolsmith"]["effort"] == "xhigh"
+      and all(tier(r) == "claude-fable-5-2" for r in ("propose", "critique", "revise", "review", "numerics", "codelib_review")),
       {r: (tier(r), cfg["roles"][r]["effort"]) for r in ("implement", "review", "numerics", "performance", "toolsmith", "codelib_review")})
 usage = types.SimpleNamespace(input_tokens=1000, output_tokens=2000, cache_read_input_tokens=0,
                               cache_creation_input_tokens=0, cache_creation=None, server_tool_use=None)
@@ -759,7 +759,7 @@ replies[:] = [("text", "end_turn")] * len(tiers)
 for role in tiers.values():
     llm.call(role, "s", "u", tag="t")
 check("every tier but the clerical one (Haiku has no fallback) is sent with the refusal fallback",
-      len(sent) == len(tiers) == 4 and all(kw.get("fallbacks") == "default" and kw.get("betas") == [L.FALLBACK_BETA]
+      len(sent) == len(tiers) == len(cfg["models"]) - 1 and all(kw.get("fallbacks") == "default" and kw.get("betas") == [L.FALLBACK_BETA]
                                            for kw in sent), [(kw["model"], kw.get("fallbacks")) for kw in sent])
 
 finish(tmp)
