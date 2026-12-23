@@ -187,6 +187,12 @@ def load_cfg(env_overlay: bool = True) -> dict:
     return cfg
 
 
+def last_file() -> str:
+    """The configuration file that has the last word: a setting changed there takes effect. Changed in an
+    earlier one (see load_cfg), it can be overridden again."""
+    return os.environ.get("RVSWARM_SWARM_OVERLAY") or _name(LOCAL if LOCAL.exists() else BASE)
+
+
 def write_local_cfg(key: str, value) -> None:
     """Set one top-level key of config/local_swarm.yaml (comments in that file are not kept)."""
     if key not in read(BASE):

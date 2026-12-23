@@ -214,6 +214,27 @@ except SystemExit as e:
 check("`run` stops on an API outage with exit 2: the work is saved, run it again later",
       code == 2 and "STOPPED: the API did not answer" in logged[-1] and "again later" in logged[-1], (code, logged))
 
+# 5b. a budget stop names the file in which raising the limit takes effect: the last one in use
+overlay = os.environ.pop("RVSWARM_SWARM_OVERLAY")
+local = tmp / "config" / "local_swarm.yaml"
+named = {}
+for case in ("swarm.yaml alone", "with local_swarm.yaml", "with an overlay as well"):
+    if case != "swarm.yaml alone":
+        local.write_text("budget: {usd_per_cycle: 600}\n")
+    if case == "with an overlay as well":
+        os.environ["RVSWARM_SWARM_OVERLAY"] = overlay
+    FakeCycle.script = [L.BudgetExceeded("usd_per_cycle reached: spent $600.10 of $600")]
+    logged.clear()
+    with contextlib.suppress(SystemExit):
+        C._run_or_loop(types.SimpleNamespace(cmd="run", only=None))
+    named[case] = logged[-1].partition("raise the limit in ")[2].partition(" and re-run")[0]
+local.unlink()
+check("a budget stop names the last configuration file in use, where raising the limit takes effect",
+      list(named.values()) == ["config/swarm.yaml", "config/local_swarm.yaml", overlay], named)
+end = loop([L.BudgetExceeded("usd_per_month reached: spent $3000.20 of $3000"), None])
+check("the monthly pause names that file too",
+      any(m.startswith("PAUSED: usd_per_month") and overlay in m for m in logged), logged)
+
 # 6. the real export: a failure is logged and does not stop the loop; it writes into state/progress/
 C.Cycle, C.export_progress, C.hold_reason = REAL["Cycle"], REAL["export_progress"], REAL["hold_reason"]
 from swarm import progress as P       # noqa: E402

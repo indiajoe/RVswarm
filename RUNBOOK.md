@@ -85,7 +85,7 @@ a result directory (`workspace/results/<id>/<stage>_NN/`).
 | `tests/` | `run_all.sh` runs every offline check (section 13): the harness self-test, the orchestrator's tests with a fake model, whole cycles with canned replies; `tests/README.md` lists them | fixed code |
 | `ARCHITECTURE.md`, `CLAUDE.md`, `docs/` | for whoever changes the code: the map of the code and the rules it relies on; the working rules for coding agents; reviews of the design | you, coding agents |
 | `workspace/docs/` | problem brief, data description, algorithm interface (what agents are told) | you |
-| `workspace/literature/` | method cards with citations: a curated library of 57 cards is kept in git (section 6.4); cards a swarm's librarian adds later stay out of git | librarian agent; the curated cards by the humans |
+| `workspace/literature/` | method cards with citations: a curated library of 80 cards is kept in git (section 6.4); cards a swarm's librarian adds later stay out of git | librarian agent; the curated cards by the humans |
 | `workspace/proposals/cNNN/<id>/` | `PROPOSAL.md`, per round `CRITIQUE_rN_<skeptic>.md` and `DRAFT_rN.md`, final `SPEC.md`; `../DEBATE_SUMMARY.md` | proposers, skeptics |
 | `workspace/selected/cNNN_SELECTION.md` | what was chosen, why, quota ledger, redirects | moderators + rule |
 | `workspace/algorithms/<id>/` | `SPEC.md`, `algorithm.py`, `algorithm.yaml`, `IMPLEMENTATION_NOTES.md`, `REVIEW.md`; optional `reduction/` (a preliminary reduction step, section 10.2); optional `lib_*.py` (code-library modules, section 7.1) | implementers, reviewer; a reused `reduction/` and the `lib_*.py` files are copied in by the orchestrator |
@@ -482,6 +482,21 @@ will see, and how long it takes, run one by hand with its output outside `worksp
 bin/py.sh -m harness.evaluate --alg-dir workspace/algorithms/c002_P01 --stage toy --out-root ~/toycheck
 ```
 
+**How many implementers at once.** A Roar submit node allows each user 2 GB of memory and
+half a CPU core in total (the cgroup limits on submit03, 2026-12-23). The orchestrator, the
+self-tests, the watcher and Claude Code share them if they run on the same node. Measured
+there: Claude Code 0.3 GB, the orchestrator 0.1 GB at its start, the self-tests of c003_P10
+and c004_P10 0.33 and 0.49 GB. So two implementations at a time fit (`api.max_concurrency: 2`
+in `config/local_swarm.yaml`); the six of `swarm.yaml` need a host that allows you more. A
+process that does not fit is killed, and a killed self-test looks like a fault of the
+algorithm. Fewer at a time cost the same and take longer. Your limits on a node, in bytes and
+in 1/100000 of a core:
+
+```bash
+cat /sys/fs/cgroup/memory/user.slice/user-$(id -u).slice/memory.limit_in_bytes
+cat /sys/fs/cgroup/cpu/user.slice/user-$(id -u).slice/cpu.cfs_quota_us
+```
+
 Algorithms with their own reduction step took about 2 s per spectrum in trial 3 (reading
 a spectrum takes about half a second of that). A first self-test of such an algorithm
 therefore takes about half a minute on 10 spectra and 1 to 3 minutes on 40 to 100; a
@@ -804,6 +819,37 @@ bin/swarm.sh status          # cycle 4, limits of 200 / 500 / 700, no tickets qu
 bin/swarm.sh run 2>&1 | tee -a state/trial.log
 ```
 
+**From cycle 5: full scale.** Cycle 4 cost 129.41 USD, and its five algorithms were evaluated
+on 2026-12-23. On 2026-12-22 the account received 7000 USD, so the swarm goes on with the full
+configuration: 24 proposers, 5 debate rounds, 12 implementations per cycle. The trials' 10
+proposers keep their ids, notebooks and histories; the other 14 are new. What differs from
+`config/swarm.yaml` is in `config/local_swarm.yaml` (not in git):
+
+* limits of 600 USD per cycle and 7500 per month and in total. The ledger held 602.96 USD, so
+  6,897 are left: about 19 cycles at 360 (section 11.3);
+* two implementations at a time (section 4.0);
+* no refreshes by the librarian: the library was updated by hand on 2026-12-23 (section 6.4).
+
+Start the loop next to the watcher, as in section 6.5:
+
+```bash
+unset RVSWARM_SWARM_OVERLAY   # otherwise the trial's 10 proposers and small limits come back
+bin/swarm.sh status           # swarm.yaml + local_swarm.yaml, cycle 5, limits 600 / 7500 / 7500
+bin/swarm.sh loop 2>&1 | tee -a state/swarm.log
+```
+
+Cycle 5 is the first at this size. When the log shows `=== cycle 5 ===`, make the pause file
+(`touch state/pause_swarm`). The loop finishes the cycle and waits; compare the cycle's cost and
+time with section 11.3 (`bin/swarm.sh costs`), then set the pace with
+`cycle.min_days_between_cycles` (0: the next cycle starts as soon as the evaluations are in) and
+remove the file.
+
+The six published methods that a new swarm reproduces in its first cycle
+(`bootstrap_reproductions`) are still missing here, because the trials switched them off. To make
+them in cycle 6, put one `PRIORITY_*.md` file for each into `workspace/human_suggestions/` during
+that pause (section 9). They are implemented on top of the cycle's own 12 ideas, for about
+100 USD more.
+
 ### 6.1 Dry run without spending anything
 
 ```bash
@@ -943,16 +989,22 @@ cost and take roughly twice a normal cycle.
 
 **The literature library.** The repository ships a curated library in
 `workspace/literature/`, versioned in git: 28 cards written by the librarian in the first
-trial (CCF-shape and line-by-line methods, 2026-11-15) and 29 added on 2026-11-21 for the
+trial (CCF-shape and line-by-line methods, 2026-11-15), 29 added on 2026-11-21 for the
 other six topics of `literature.topics` (solar physics and magnetic proxies, indicators and
 lags, Gaussian processes and FF', data-driven and machine-learning models, granulation and
-supergranulation, tellurics and the solar feeds, reviews and challenges). `INDEX.md` there
+supergranulation, tellurics and the solar feeds, reviews and challenges), and 23 added on
+2026-12-23, before the swarm went to full scale: papers that had appeared since, and earlier
+ones on topics the library covered thinly (supervised learning, granulation, chromatic RVs,
+slow and instrumental RV drifts). `INDEX.md` there
 lists them, with open problems and what could not be verified. Since a library is in place,
 cycle 1 does not build one; the librarian refreshes it every sixth cycle (cycle 7, 13, ...),
-adding cards for new work. To have the librarian run in cycle 1 anyway, delete
+adding cards for new work, unless `cycle.literature_refresh_every` says otherwise (this
+swarm's `config/local_swarm.yaml` puts it off: each refresh costs about 60 USD). Keep the
+library below 600,000 characters: proposers with the `full` slice get no more than that
+(`Cycle.library` in `swarm/cycle.py`), and the last cards would be cut off. To have the librarian run in cycle 1 anyway, delete
 `workspace/literature/INDEX.md` (it then adds to the existing cards); to start from an empty
 library, empty the folder. Proposers see the whole library
-(knowledge `full`, about 90k tokens), every second card (`A`, `B`, about 40k tokens each),
+(knowledge `full`, about 125k tokens), every second card (`A`, `B`, about 55k and 60k tokens),
 or none.
 
 ### 6.5 Running for weeks: two screens, files as signals, a pause file
@@ -965,7 +1017,8 @@ directly, only through files in the swarm's `state/`, which both hosts see:
 | the orchestrator | the orchestrator host (here: the development container) | `bin/swarm.sh loop` | tickets in `state/eval_queue/`, the page's tables in `state/progress/` | results with their `DONE`, `state/watcher_heartbeat`, `state/pause_swarm` |
 | the watcher | a login node of the cluster | `bin/watch_evals.sh --forever` | SLURM jobs, `state/eval_submitted/`, `state/watcher_heartbeat` | tickets |
 
-Start each in `screen` (or `tmux`), so that it outlives your login:
+Start each in `screen` (or `tmux`), so that it outlives your login. The development container
+has neither: open the screen on its node first, then start the container inside it.
 
 ```bash
 # 1. on a login node of the cluster, in the swarm's directory. A screen lives on the login
@@ -974,8 +1027,10 @@ hostname
 screen -S evals
 bin/watch_evals.sh --forever           # Ctrl-a d detaches; it keeps running
 
-# 2. on the orchestrator host, in the swarm's directory
+# 2. on the orchestrator host. If the orchestrator runs in a container, start that inside the screen
 screen -S swarm
+cd /path/to/rvswarm                    # in the development container: /workspace/rvswarm
+export ANTHROPIC_API_KEY=sk-ant-...
 bin/swarm.sh status                    # check: configuration files, limits, no PAUSED, the watcher's last round
 bin/swarm.sh loop 2>&1 | tee -a state/swarm.log
 ```
@@ -1765,7 +1820,8 @@ What to do with these numbers:
 
 | symptom | cause / action |
 |---|---|
-| `STOPPED: usd_per_cycle reached` | raise the limit in `config/swarm.yaml`, re-run; the cycle resumes |
+| `STOPPED: usd_per_cycle reached` | raise the limit in the file the message names (the last one in use: the overlay in `$RVSWARM_SWARM_OVERLAY`, else `config/local_swarm.yaml` if there is one, else `config/swarm.yaml`), re-run; the cycle resumes |
+| a self-test, the orchestrator or the watcher is killed (`Killed`, exit 137, signal 9) | the node's memory limit for your account. Lower `api.max_concurrency` in `config/local_swarm.yaml` (section 4.0) |
 | `STOPPED: the API rejected the credentials` | key missing/expired or account limit reached; fix and re-run |
 | a phase hangs for hours | a batch is still processing; `state/batches/` holds its id. Kill and re-run any time, or set `use_batches: false` |
 | literature phase fails with a 400 | web tools not enabled for the organisation; the code falls back to memory-only cards. Or set `literature.web: false` |
@@ -1848,9 +1904,12 @@ Tested here:
   two swarm copies with mock replies and local evaluations on the synthetic Sun, followed
   by a further mock cycle in each; the lock against two orchestrators; the `scope` rule.
 * The whole orchestration (all phases, two consecutive cycles) with mock model replies.
-* The curated literature library (57 cards): every card indexed, every cross-reference resolves,
-  no card is cut off in any knowledge slice; five citations of the newest papers re-checked
-  on arXiv independently of the agents that wrote the cards.
+* The curated literature library (80 cards since 2026-12-23): every card indexed, every
+  cross-reference resolves, no card is cut off in any knowledge slice. Of the first 57 cards,
+  five citations of the newest papers were re-checked on arXiv independently of the agents that
+  wrote them. For the 23 cards of 2026-12-23 a script looked up every number in the source
+  texts; the few it did not find are the writers' own arithmetic or converted units.
+  `tests/swarm/test_config.py` checks that the index and all cards reach the proposers uncut.
 * `bin/swarm.sh archive --reset --keep-literature` on a copy of the first trial's files
   (every copied file compared with its original), followed by a mock cycle with
   `config/trial2.yaml`; then on the real files. The new `costs` report on the first
@@ -1927,13 +1986,22 @@ Tested here:
   registry, so the export showed them as waiting. It now reads finished runs the way
   `sync_results` does, without writing the registry. The eleventh check covers this, and
   it fails without the fix.
+* Full scale (2026-12-23, section 6.0), offline only: cycles 5 and 6 of this swarm on a scratch
+  copy of it, with `config/local_swarm.yaml`, the real test spectra and canned model replies.
+  Cycle 5 made 24 proposals, debated them for 5 rounds, implemented 12, two at a time, and
+  ended with a library release. Cycle 6 did the same with six `PRIORITY_` requests on top: 30
+  proposals, 18 implementations. All 30 implementations passed their self-tests and were
+  queued. Together with Claude Code the processes needed up to 1.4 GB of memory. The canned
+  algorithms are simpler than real ones, which can need more.
 * Running for weeks (2026-12-22, section 6.5), offline only, with fake cycles, a fake clock and
-  a stand-in for `bin/submit_eval.sh`. `tests/swarm/test_loop.py` (21 checks):
+  a stand-in for `bin/submit_eval.sh`. `tests/swarm/test_loop.py` (23 checks):
   - the pause file stops the loop before the next cycle, also between cycles, and its removal
     lets it go on; a configuration file broken while it is paused does not end it;
   - outages are waited out, and the limits, an account without credit, a rejected key and
     programming errors still end the loop;
-  - the export, and the watcher's heartbeat in the log and in `status`.
+  - the export, and the watcher's heartbeat in the log and in `status`;
+  - (2026-12-23) a budget stop and the monthly pause name the configuration file in which
+    raising the limit takes effect.
 
   Other tests:
   - in `test_implement.py`, an outage during a repair or a library run no longer rejects the

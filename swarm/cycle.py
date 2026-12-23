@@ -46,7 +46,7 @@ from harness import promote
 
 from . import codelib, prompts, registry
 from .llm import LLM, AccountExhausted, BudgetExceeded, Refused, transient
-from .settings import ConfigError, load_cfg, write_local_cfg  # noqa: F401  (also used by transfer.py)
+from .settings import ConfigError, last_file, load_cfg, write_local_cfg  # noqa: F401  (also used by transfer.py)
 from .tools import ROOT, WORKSPACE, Toolset, run_toy, toy_fingerprint
 
 STATE = ROOT / "state"
@@ -275,10 +275,10 @@ class Cycle:
             cards = cards[1::2]
         body = "\n\n".join(f"### card: {p.name}\n{read(p, 9000)}" for p in cards)
         if knowledge == "full":
-            body = read(WORKSPACE / "literature" / "INDEX.md", 40000) + "\n\n" + body
-        # The curated library of 2026-11-21 (INDEX + 57 cards) is about 365k characters, ~90k tokens, in the
+            body = read(WORKSPACE / "literature" / "INDEX.md", 60000) + "\n\n" + body
+        # The curated library of 2026-12-23 (INDEX + 80 cards) is about 497k characters, ~125k tokens, in the
         # "full" slice: far inside the reasoning model's context. The cap leaves room for librarian refreshes.
-        return body[:500000]
+        return body[:600000]
 
     def scope_text(self) -> str:
         """What this swarm works on (config `scope`, usually set in config/local_swarm.yaml)."""
@@ -1902,7 +1902,8 @@ def _loop() -> None:
             except BudgetExceeded as e:
                 if "usd_per_month" not in str(e):
                     raise
-                log(f"PAUSED: {e}. Resuming when the calendar month changes (or raise the limit).")
+                log(f"PAUSED: {e}. Resuming when the calendar month changes (or raise the limit in {last_file()}; "
+                    "it is read again every 6 hours).")
                 time.sleep(6 * 3600)
                 continue
             export_progress()
@@ -1925,8 +1926,7 @@ def _run_or_loop(a) -> None:
             "re-run the same command to continue.")
         sys.exit(2)
     except BudgetExceeded as e:
-        where = os.environ.get("RVSWARM_SWARM_OVERLAY") or "config/swarm.yaml"
-        log(f"STOPPED: {e}. State is saved; raise the limit in {where} and re-run to continue.")
+        log(f"STOPPED: {e}. State is saved; raise the limit in {last_file()} and re-run to continue.")
         sys.exit(2)
     except (anthropic.AuthenticationError, anthropic.PermissionDeniedError) as e:
         log(f"STOPPED: the API rejected the credentials or the account limit was reached ({e}). "

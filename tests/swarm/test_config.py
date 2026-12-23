@@ -1,7 +1,8 @@
 """Offline checks of swarm/settings.py, the reading of config/swarm.yaml and its overlays: an overlay
 may only change settings that exist in swarm.yaml, with values of the same kind; roles, model tiers,
 prices and limits must fit together; a key written twice is refused; every overlay in config/ is
-valid; and every setting in swarm.yaml is read somewhere in swarm/."""
+valid; and every setting in swarm.yaml is read somewhere in swarm/. Also that the curated literature
+library, as large as it is now, reaches the proposers without being cut off."""
 from _common import REPO, check, finish, setup
 
 tmp = setup("config")
@@ -136,6 +137,15 @@ def paths(d, at=()):
 unread = [".".join(p) for p in paths(base) if p[:-1] not in S.OPEN_MAPS and p[-1] not in literals]
 check("no setting in swarm.yaml is unknown to the code (a misspelt or forgotten one would be ignored)",
       not unread, unread)
+
+print("--- the literature library fits the lengths at which `Cycle.library` cuts it off")
+from swarm import cycle as C                       # noqa: E402  (only reads workspace/literature)
+cards = {p.name: p.read_text().strip() for p in (REPO / "workspace" / "literature").glob("*.md")}
+index = cards.pop("INDEX.md")
+full, half_a, half_b = (C.Cycle.library(None, k) for k in ("full", "A", "B"))
+cut = [n for n, t in cards.items() if t not in full or (t in half_a) == (t in half_b)]
+check(f"proposers with the whole library get the index and all {len(cards)} cards uncut, the others every second card",
+      index in full and not cut and "(truncated)" not in full + half_a + half_b, (len(index), len(full), cut[:5]))
 
 print("--- the command line reports configuration problems instead of a traceback")
 bad = tmp / "bad.yaml"
