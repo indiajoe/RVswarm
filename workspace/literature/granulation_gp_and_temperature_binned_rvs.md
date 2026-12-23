@@ -40,7 +40,7 @@ neither has been shown to remove granulation from an isolated epoch.
   4. The cool (upper-layer) bin gives the cleaner granulation timescale; with 2-20 variance-balanced bins the RV
      RMS is lowest at intermediate T_1/2 and higher at both extremes, not explained by line strength.
 * Al Moulla (ARVE): daily, YARARA-corrected HARPS-N solar spectra; LBL RVs from line parts with T_1/2 of
-  4000-4750 K (a low-RMS range found by Rescigno & Al Moulla 2025, not read) recover more injected planets than
+  4000-4750 K (a low-RMS range found by Rescigno & Al Moulla 2025) recover more injected planets than
   CCF RVs at nearly all periods, with less mass overestimation near the rotation period and 1 yr.
 * O'Sullivan & Aigrain: on simulated data, periodogram fitting can be inaccurate, especially with irregular
   sampling; GP regression is more precise and systematically more accurate.
@@ -75,3 +75,7 @@ not remove, them. The transferable idea is the T_1/2-selected RV: a CCF or line-
 lines may scatter less per epoch while preserving planets exactly. The L2 files have per-order CCFs but no line
 T_1/2, so a cited, typed-in line list (or line depth as a proxy) is needed. Instrument terms like those found by
 Anna John et al., and NEID's intra-day extinction trend (Lakeland et al. 2024), must be handled first.
+
+## Newer cards (added 2026-12-23)
+
+* The study behind the 4000-4750 K range: `gp_temperature_binned_rvs_rescigno2025.md`.

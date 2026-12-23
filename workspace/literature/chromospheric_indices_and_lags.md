@@ -94,3 +94,13 @@ Use linear R'HK (Lovis) and let the coefficient vary with activity level; NEID c
 hysteresis loop is not closed. The S-index showed no lag on the Sun, FWHM and BIS do (1-3 d), which daily sampling only
 partly resolves. Check the S/N near 3934-3968 A in a 20-minute epoch before trying profile components. Give H-alpha a
 free sign; Na D looks unpromising.
+
+## Newer cards (added 2026-12-23)
+
+* log R'HK flattens at the largest plage areas (`solar_center_to_limb_rv_palumbo2024.md`). Meridional flow
+  adds a slow RV that Ca II does not follow (`convective_blueshift_plages_meunier2024.md`).
+* He I D3 follows the magnetic flux better than the S-index in EXPRES solar spectra:
+  `helium_d3_proxy_ellwarth2025.md`. Throughput drifts and index precision:
+  `precision_floors_espresso_hpf_2025_2026.md`.
+* HARPS-N solar equivalent widths with wide bands: H-alpha absorption weakens as the S-index rises while
+  H-gamma strengthens, unlike the two indices here (`line_microvariability_sun_dravins.md`).

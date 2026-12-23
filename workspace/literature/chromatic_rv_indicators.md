@@ -89,3 +89,9 @@ order (Feng's argument). Feng et al. fit Keplerians jointly with the noise model
   and 25 cm/s per difference, comparable to the 0.20 m/s target; so use few, broad chunks (or PCA of the centred
   order-RV matrix, `serval_crx_dlw.md`) and choose their number by cross-validation, as Feng's 71-differential
   result warns.
+
+## Newer cards (added 2026-12-23)
+
+* 215 M dwarfs: `chromaticity_carmenes_jeffers2025.md`. Two line families with opposite spot response:
+  `anticorrelated_line_families_larue2025.md`. In NEID data, RV differences across 530 nm carry a calibration
+  step at the 2022 restart (`instrument_drifts_2023_2026.md`).

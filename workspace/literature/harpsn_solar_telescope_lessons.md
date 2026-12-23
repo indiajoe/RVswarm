@@ -87,3 +87,8 @@ correction (see `neid_solar_ford2024.md` for NEID's own time-of-day slope). Corr
 before using it. Cycle-scale index fits leave about 0.4 m/s even after smoothing, so long-period planets (to 400 d)
 share the band with the activity residuals. The HARPS-N/NEID trend warns that a correction learned on one instrument's
 CCF weighting may not transfer.
+
+## Newer cards (added 2026-12-23)
+
+* Two artefacts in these RVs: a 202-d residual of almost 2 m/s peak to peak after detector warm-ups, and an
+  offset of about 1.4 m/s after the gap of late 2017 (`convective_blueshift_plages_meunier2024.md`).

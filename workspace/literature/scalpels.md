@@ -113,3 +113,8 @@ arithmetic, not a number from the paper). The authors' remedy is to fit planets 
 * Not verified by me: the exact normalisation of the ACF in the public code.
 * For SCALPELS applied to NEID solar data (0.28 m/s in-sample, 0.34-0.51 m/s out-of-sample, daily means),
   see `neid_solar_ford2024.md`.
+
+## Newer cards (added 2026-12-23)
+
+* A simpler relative without the autocorrelation, on eight years of HARPS-N solar CCFs:
+  `harpsn_sun_ccf_distortions_klein2024.md`.

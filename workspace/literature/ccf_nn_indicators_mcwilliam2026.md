@@ -92,3 +92,8 @@ after correction.
   (`neid_solar_ford2024.md`), but 20-minute epochs average granulation and supergranulation less than daily
   means do.
 * One period and K >= 0.3 m/s do not test our band-wise 0.8-1.2 requirement at K = 0.08-0.25 m/s.
+
+## Newer cards (added 2026-12-23)
+
+* The successor of Perger et al. (2023) on eps Eri (52.5 % of the scatter left, against 67 %):
+  `gram_schmidt_ccf_nn_blancopozo2026.md`.

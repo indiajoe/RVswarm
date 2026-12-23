@@ -74,3 +74,8 @@ granulation and supergranulation (see `neid_solar_ford2024.md`, `shell_cnn_zhao2
 line-level handle the literature offers is the one above, with a modest predicted gain. Whether
 differential RVs between neutral and ionised line groups (planet-free by construction) carry a usable
 granulation signal in 6-minute NEID solar spectra is, as far as I found, untested.
+
+## Newer cards (added 2026-12-23)
+
+* Another 3D model of 72 lines finds trends with depth and excitation that GRASS does not show:
+  `granulation_72_lines_lagae2026.md`.

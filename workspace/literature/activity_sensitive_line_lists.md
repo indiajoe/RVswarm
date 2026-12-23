@@ -76,3 +76,9 @@ Core flux and depth are shift-invariant if the line is located before measuring 
 enough); relative spectra must be formed after aligning to the template, otherwise a shift produces an
 antisymmetric (derivative-shaped) residual, which is distinguishable from the symmetric filling-in.
 Used as regressors, a handful of depth indices carry little capacity to absorb a planet.
+
+## Newer cards (added 2026-12-23)
+
+* Newer lists: `magnetic_line_lists_rittipruk2026.md`. Behaviour of solar line classes:
+  `line_microvariability_sun_dravins.md`. Correct throughput drifts before measuring line strengths:
+  `precision_floors_espresso_hpf_2025_2026.md`.

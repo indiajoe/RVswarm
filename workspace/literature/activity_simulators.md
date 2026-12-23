@@ -90,3 +90,10 @@ effect is antisymmetric in time about disc-centre crossing. Their omissions list
 miss: granulation, a pure-shift supergranulation term (0.7-0.9 m/s, `physics_of_activity_rv.md`), tellurics and
 instrument drifts. Methods first developed on SOAP-type simulations need separate validation on real data: DCPCA
 (`dcpca.md`) left 1.30 m/s on NEID solar data; AESTRA's real-data test is `aestra_ii_neid_sun.md`.
+
+## Newer cards (added 2026-12-23)
+
+* SOAPv4 and its test on the Sun: driven by SDO images it leaves 0.91 m/s of the HARPS-N RVs; it has no limb
+  blueshift (`faculae_mhd_rv_kroll2026.md`).
+* StarSim as a training set for a network: 12.9 % of the RMS left in simulations, 52.5 % on eps Eri
+  (`gram_schmidt_ccf_nn_blancopozo2026.md`).

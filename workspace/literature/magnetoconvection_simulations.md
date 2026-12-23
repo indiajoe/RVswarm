@@ -88,3 +88,8 @@ per epoch (my arithmetic), and these models contain no supergranulation (0.66-0.
 cannot show that 0.20 m/s is reachable. Frame et al. give no RV precision for their best noisy case, so I
 cannot map their 8-11 % onto our 6 cm/s epochs; an out-of-sample regression of RV on many-line EW and depth
 indices per epoch is the direct test.
+
+## Newer cards (added 2026-12-23)
+
+* Which lines carry the granulation signal, 72 lines compared: `granulation_72_lines_lagae2026.md`. Line
+  classes in quiet and magnetic granulation: `line_microvariability_sun_dravins.md`.

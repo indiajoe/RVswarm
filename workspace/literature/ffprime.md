@@ -51,3 +51,9 @@ The regressors are computed from F only, so they contain no Doppler signal when 
 * Because the convective term dominates on the Sun, FF' with a spectroscopic F reduces in practice to a linear or quadratic regression on a plage proxy plus a small derivative term. To first order a·F(t) + b·F'(t) = a·F(t + b/a) (my Taylor expansion), so the derivative term is also a way to absorb the 1-3-day lead of the solar RV over indicators (`time_lagged_indicator_regression.md`).
 * With a few hundred epochs over 5 years and at most one per day, finite differences of an index will be noisy; a GP fitted to the index alone (planet-free) is the natural interpolator, as in Aigrain et al. (appendix B) and Haywood et al. (2022).
 * 2021-2025 covers the rise and maximum of cycle 25; Haywood et al. (2022) found FF' least adequate at cycle maximum.
+
+## Newer cards (added 2026-12-23)
+
+* The F^2 term has no reversal towards the limb, the measured plage RV has one
+  (`solar_center_to_limb_rv_palumbo2024.md`). A physical kernel with FF' as a limiting case:
+  `fenrir_physical_gp_hara2025.md`.

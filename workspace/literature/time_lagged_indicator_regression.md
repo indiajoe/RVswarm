@@ -55,3 +55,8 @@ The regressors come from indicators only; a lag or derivative adds one parameter
 * With at most one epoch per day and often several days between epochs, a 1-3-day lag is shorter than the sampling interval: derivative regressors from a GP fitted to each indicator alone are better posed than interpolated shifts.
 * 2021-2025 spans the rise and maximum of cycle 25: slowly varying coefficients (per season) or a hysteresis term are candidate, untested remedies.
 * A cheap first check: the DCF of NEID daily RVs against each L2 index, compared with the HARPS-N values above.
+
+## Newer cards (added 2026-12-23)
+
+* Two explanations of the solar RV's lead: facular brightening combined with rotation
+  (`faculae_mhd_rv_kroll2026.md`), or dark spots (`fenrir_physical_gp_hara2025.md`).

@@ -91,3 +91,7 @@ long-period planets; the papers do not quantify this. Lasso + cross-validation l
 
 * The arXiv number of FIESTA I (I read the MNRAS abstract page, not the preprint).
 * Exact definitions of the FIESTA I frequency bands.
+
+## Newer cards (added 2026-12-23)
+
+* A velocity per Fourier frequency from the spectrum instead of the CCF: `linearized_rv_extraction_shahaf.md`.

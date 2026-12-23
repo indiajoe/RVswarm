@@ -85,3 +85,7 @@ The residual shape is even about line centre and about 20 km/s wide; a Doppler s
 (first-derivative) residual, orthogonal to it. The master is additionally shifted to each spectrum's RV.
 The authors state the extracted value is largely independent of planets. As a single regressor it has
 negligible capacity to absorb a planet.
+
+## Newer cards (added 2026-12-23)
+
+* Lines scored by their change in a sunspot, with Lande factors: `magnetic_line_lists_rittipruk2026.md`.

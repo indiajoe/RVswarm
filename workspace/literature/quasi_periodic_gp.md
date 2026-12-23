@@ -50,3 +50,10 @@ The only protection is a joint Keplerian fit. Tests: a synthetic 9-d signal inje
 * 1.14 m/s (in-sample) is the solar-RV GP benchmark; our goal is 0.20 m/s.
 * A few hundred epochs over 5 years is about 40-70 per 250 d, between Nicholson & Aigrain's N = 30 and 100 cases; their low-N losses concerned scales far shorter than the solar P and l.
 * SHO terms with Q = 1/sqrt(2) suit granulation-like noise, which is white at one epoch per day.
+
+## Newer cards (added 2026-12-23)
+
+* A kernel with physical parameters: `fenrir_physical_gp_hara2025.md`; on the Sun it gives a region lifetime
+  of 257 d, far longer than quasi-periodic fits.
+* Solar hyperparameters by activity level and formation temperature:
+  `harpsn_sun_ccf_distortions_klein2024.md`, `gp_temperature_binned_rvs_rescigno2025.md`.

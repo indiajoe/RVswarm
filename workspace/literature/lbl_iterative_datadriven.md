@@ -84,3 +84,8 @@ sub-mask search in `lsd_line_selection_bellotti2022.md`).
   At our S/N the selection must trade activity sensitivity against photon noise, which FLARES does not do.
 * The 1.12 m/s is in-sample: an adaptation must select lines on one block of days, evaluate on another,
   and be checked with injected planets in every period band.
+
+## Newer cards (added 2026-12-23)
+
+* An overlapping team keeps all lines and regresses each line's RV on its own shape: NEID Sun 0.58 m/s, 0.61
+  m/s with 56-day blocks held out, against 1.12 m/s here (`lbl_shape_fixed_effects_salzer2025.md`).

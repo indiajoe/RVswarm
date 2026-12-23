@@ -82,5 +82,5 @@ K <= 0.25 m/s is far below the +-5 m/s misalignment that left the indicators unc
 cross-validated SRA regressions on planet recovery; if injected into RVs only, SRA inputs are planet-free. The line
 (Costes' strongest feature at 4375.9 A; that it is Hobbs' 4377 A vacuum line is my inference from the air-vacuum shift
 of about 1.2 A here) lies inside NEID's range: a one-line depth index is cheap to try next to
-Thompson-style features and the depth metric (`depth_metric_siegel2022.md`). Check whether NEID L2 wavelengths are air
-or vacuum, look for ripples first, and expect small v_SRA on the Sun (v sin i about 2 km/s) at R about 110,000.
+Thompson-style features and the depth metric (`depth_metric_siegel2022.md`). NEID L2 wavelengths are vacuum; look
+for ripples first, and expect small v_SRA on the Sun (v sin i about 2 km/s) at R about 110,000.

@@ -53,3 +53,10 @@ The main argument: activity in the RV must be consistent with the planet-free in
 * All inputs exist in L2 (RVs, Ca II H&K, H-alpha, Na D, Ca IRT, CCF FWHM/BIS); DCPCA, FIESTA or SCALPELS scores can also be indicators.
 * Subtracting a GP prediction conditioned on the RVs themselves is a smoothing filter that also removes planet power wherever the GP has power (my inference). Planet-safe variant: predict the RV activity term from the indicators alone (cross-covariance x inverse indicator covariance x indicator data); only the few global parameters see the RVs.
 * 500 epochs x 3 series = 1500 points: dense Cholesky is cheap. Expect non-stationary amplitudes in the cycle-25 rise (GPRN weights declined in 2015-2018) and a few-day lead of RV over indicators (`time_lagged_indicator_regression.md`).
+
+## Newer cards (added 2026-12-23)
+
+* `fenrir_physical_gp_hara2025.md` replaces the G and G' links between series by physical ones;
+  `gp_line_profile_series_yu2024.md` extends them to every velocity bin of the CCF.
+* Injection into a joint GP on RV and FWHM, HARPS-N Sun: K = 0.4 m/s at 100 d with an error of 0.06-0.07 m/s
+  (`harpsn_sun_ccf_distortions_klein2024.md`).

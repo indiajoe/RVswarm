@@ -89,3 +89,8 @@ measured within +-20 % in only about 67 % of cases (79 % at N = 500); 95 % needs
 transfer gate is not affected by this noise: it is measured on the difference between outputs with and without
 the injected planets on the same data (`ALGORITHM_INTERFACE.md`, section 6). It is the 0.20 m/s RMS goal that
 needs most of the supergranulation removed from each epoch's spectrum.
+
+## Newer cards (added 2026-12-23)
+
+* A p-mode recipe that matches the scatter within ESPRESSO nights:
+  `precision_floors_espresso_hpf_2025_2026.md`.

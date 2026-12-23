@@ -81,3 +81,9 @@ The basis is orthogonal: psi_1 carries the shift, the tested terms exclude psi_1
 Doppdiff is fitted alongside), so a planet does not raise SAFE to first order. For DCGHA the Doppler
 direction is projected out explicitly before features are computed. Higher-order leakage occurs when
 the true shift pattern of non-Gaussian lines is not exactly psi_1 - hence the empirical Doppdiff.
+
+## Newer cards (added 2026-12-23)
+
+* Nearly the same basis with explicit Gram-Schmidt, higher orders and errors:
+  `gram_schmidt_ccf_nn_blancopozo2026.md`. Hermite-Gaussian terms of each line as regressors:
+  `lbl_shape_fixed_effects_salzer2025.md`.

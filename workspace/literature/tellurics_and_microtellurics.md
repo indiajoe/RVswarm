@@ -88,3 +88,8 @@ or bias long-period signals (Allart: one-year period). Masking or weighting by p
   template; Cunha's factor of about 2 between airmass 1 and 2 matters for low winter Sun.
 * AESTRA II's learned telluric depth tracks the pipeline PWV (r > 0.999), so the header value is a good regressor.
   Test (order RV - mean RV) against PWV, airmass and day of year; down-weight red orders.
+
+## Newer cards (added 2026-12-23)
+
+* Water lines near He I D3: `helium_d3_proxy_ellwarth2025.md`. Gain from telluric correction on tau Ceti:
+  `precision_floors_espresso_hpf_2025_2026.md`.

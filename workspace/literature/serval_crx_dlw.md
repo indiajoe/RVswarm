@@ -69,3 +69,8 @@ symmetric lines. One or two regressors: negligible absorption capacity.
 A cheap generalisation available in our data: instead of a single slope, PCA of the centred per-order RV
 matrix `order_rv - weighted mean over orders` (the per-order analogue of YARARA V2's LBL PCA; see
 `yarara.md`) yields several planet-free chromatic regressors. This is a suggestion, not a published result.
+
+## Newer cards (added 2026-12-23)
+
+* The chromatic index across 215 M dwarfs and the gain from subtracting it:
+  `chromaticity_carmenes_jeffers2025.md`.

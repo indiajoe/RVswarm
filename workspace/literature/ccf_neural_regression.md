@@ -77,3 +77,10 @@ cross-validation (predict each epoch with a model that did not train on it) are 
 
 With about 500 epochs, a ridge model on about 50-100 CCF bins is the natural scale; the paper's own result
 that linear = CNN on about 600 solar epochs says depth buys nothing at this sample size.
+
+## Newer cards (added 2026-12-23)
+
+* Planets and activity weights fitted together: `calm_ccf_linear_model_debeurs2024.md`. In simulations a
+  network that sees the neighbouring epochs beats a single-epoch one (12.9 against 38.8 % of the RMS left):
+  `gram_schmidt_ccf_nn_blancopozo2026.md`.
+* Networks that return the Doppler shift itself: `deep_learning_solar_spectra_gomezvargas2026.md`.

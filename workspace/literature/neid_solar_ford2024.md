@@ -99,3 +99,10 @@ planets.
 * The large jump from 5 to 10 SCALPELS features (0.98 -> 0.28 m/s) in-sample, versus 0.43-0.51 m/s
   out-of-sample, shows that in-sample numbers flatter the method; cross-validated prediction is the honest
   figure and also protects planet transfer.
+
+## Newer cards (added 2026-12-23)
+
+* A NEID result validated on held-out blocks: 1.92 -> 0.58 m/s, 0.61 m/s with 56-day blocks left out, without
+  regressing the common RV (`lbl_shape_fixed_effects_salzer2025.md`).
+* NEID's zero point also stepped in August 2021, inside run 1; the 2022 step is in the ThAr-calibrated orders
+  (`instrument_drifts_2023_2026.md`).

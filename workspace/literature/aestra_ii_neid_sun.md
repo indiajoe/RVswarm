@@ -97,3 +97,8 @@ set the threshold (librarian's observation).
 * Blind use needs candidate periods from the data and a cap on sinusoids per few hundred epochs.
   Transferable without a network: zero-apparent-RV shift before feature extraction; per-period-block fits;
   no indicator detrending in long-period blocks.
+
+## Newer cards (added 2026-12-23)
+
+* Its data are aligned before and after the 2022 shutdown, not at the step of August 2021
+  (`instrument_drifts_2023_2026.md`).

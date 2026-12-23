@@ -52,3 +52,8 @@ These are tests, applicable to raw RVs, residuals and the correction itself.
 * With a few hundred epochs over 5 years, segments of 1-1.5 yr resolve 27 d and its harmonics but cannot test 200-400-d periods, where yearly sampling aliases also sit.
 * Scale (my arithmetic): white residuals of 0.20 m/s and N = 300 give sigma_K = 0.2·sqrt(2/300) = 0.016 m/s, so K = 0.08 m/s is a 5-sigma signal.
 * The 1.5-d lead of RV over log R'HK motivates `time_lagged_indicator_regression.md`.
+
+## Newer cards (added 2026-12-23)
+
+* Periodograms that separate shift from line shape, and periodic from quasi-periodic signals:
+  `shift_shape_periodograms_binnenfeld2022.md`.

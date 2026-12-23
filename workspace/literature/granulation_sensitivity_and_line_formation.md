@@ -83,3 +83,8 @@ per-epoch EW scatter of Fe I lines (see `granulation_line_sensitivity.md`; untes
 predicted by either paper and apply only to granulation, 0.22-0.29 of our 0.70-0.94 m/s per-epoch convective
 noise (`granulation_supergranulation_rv.md`). Any T_1/2 binning (`formation_temperature_rv.md`) should use the
 flux contribution function with disc-integrated broadening.
+
+## Newer cards (added 2026-12-23)
+
+* The same method for faculae: `faculae_mhd_rv_kroll2026.md`. 72 lines compared:
+  `granulation_72_lines_lagae2026.md`.

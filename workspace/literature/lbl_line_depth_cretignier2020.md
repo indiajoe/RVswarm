@@ -66,3 +66,10 @@ the regressor is planet-free by construction. Regressing it out can still remove
 chance correlation in time, but with one or two regressors this is small. Photon noise of the proxy is
 added to the corrected RV (scaled by the fitted coefficient) - with noisy shallow lines this can be the
 limiting cost at the 10-20 cm/s level (my remark).
+
+## Newer cards (added 2026-12-23)
+
+* On the HARPS-N Sun, RVs of whole lines (template matching) showed no dependence on line depth; only the
+  positions of the line bottoms did (`convective_blueshift_plages_meunier2024.md`).
+* Spot contrast is a second possible cause of lines that move the opposite way
+  (`anticorrelated_line_families_larue2025.md`).

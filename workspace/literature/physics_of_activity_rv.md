@@ -21,7 +21,7 @@ Kind of approach: physics background (resolved-Sun reconstructions and forward m
 ## The findings in three sentences
 
 On the Sun the activity RV is dominated by suppression of convective blueshift (CB) in magnetised plage/faculae, a
-redshift that never changes sign; the brightness (flux) imbalance of rotating spots and faculae is several times smaller
+redshift that never changes sign (contradicted since, see the last section); the brightness (flux) imbalance of rotating spots and faculae is several times smaller
 and partly cancels between the two. Suppression grows with local field strength and region size, so a few large regions
 dominate at the rotation period while the widespread network adds little there but can drift over hundreds of days.
 The two mechanisms leave different fingerprints: the flux effect is antisymmetric about disc-centre crossing and scales
@@ -89,3 +89,11 @@ above the 0.20 m/s goal, antisymmetric in time and invisible to instantaneous pl
 plage proxy that weights large regions (network has little rotational RV), a separate spot/width term, and depth- or
 formation-height-binned RVs (`lbl_line_depth_cretignier2020.md`, `formation_temperature_rv.md`). No physical model
 reported here gets below about 0.5 m/s.
+
+## Newer cards (added 2026-12-23)
+
+* The plage RV does change sign: images and 3D models show a redshift near disc centre and a blueshift beyond
+  about 60-66 deg from it (`solar_center_to_limb_rv_palumbo2024.md`, `faculae_mhd_rv_kroll2026.md`).
+* Fits to HARPS-N solar RVs need about 360 m/s of lost blueshift in plages instead of 190 m/s, so convective
+  RVs computed with the older value are about 1.9 times too small
+  (`convective_blueshift_plages_meunier2024.md`).

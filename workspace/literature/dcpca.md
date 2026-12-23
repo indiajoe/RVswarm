@@ -79,3 +79,11 @@ CCFs, when both are "shift-invariant CCF shape + linear regression"? Ford et al.
 candidate explanation is that the ACF is quadratic in the CCF, and that 10 SCALPELS features in-sample
 versus 5-10 out-of-sample DCPCA features are not like-for-like comparisons (SCALPELS out-of-sample is
 0.43-0.51 m/s). This is an open question, flagged in INDEX.md.
+
+## Newer cards (added 2026-12-23)
+
+* The same removal of the Doppler direction on eight years of HARPS-N solar CCFs, with a thousand planets
+  injected into the CCFs: `harpsn_sun_ccf_distortions_klein2024.md`.
+* SVD with each epoch weighted by the time it stands for: `hilbert_schmidt_spectra_tao2026.md`.
+* A version for single lines, bisector components fitted next to a free shift, with a 9 cm/s injection:
+  `sun_line_shape_regressors_2019_2024.md`.

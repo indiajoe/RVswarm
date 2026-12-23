@@ -89,3 +89,8 @@ as Fe I 4376/4377 A (`spectral_ratio_indicators.md`); (3) Ca II H&K profile comp
 network (Collier Cameron et al. 2019). Lessons: weight large regions over network, add a separate spot term, let
 coefficients change with cycle phase, expect about 0.5 m/s from a flux proxy alone. Single 20-minute epochs keep the
 magnetoconvection noise that Haywood 2022 put at 1.1 m/s rms for daily sampling (citing Meunier et al. 2015).
+
+## Newer cards (added 2026-12-23)
+
+* Velocities per region type and limb angle: `solar_center_to_limb_rv_palumbo2024.md`. The choice of plage map
+  alone moves the scatter of HARPS-N minus model from 0.91 to 1.40 m/s (`faculae_mhd_rv_kroll2026.md`).

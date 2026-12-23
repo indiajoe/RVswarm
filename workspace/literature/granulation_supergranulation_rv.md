@@ -10,7 +10,7 @@ RVs); sets the convective noise floor that any per-epoch correction has to beat.
   arXiv:2211.04251. (Full text read.)
 * O'Sullivan, N. K., Aigrain, S., Cretignier, M., Lakeland, B., Klein, B., Dumusque, X., et al. (2025).
   "Measuring the Sun's radial velocity variability due to supergranulation over a magnetic cycle."
-  arXiv:2506.23693. (Full text read; no journal reference found.)
+  MNRAS 541, 3942. doi:10.1093/mnras/staf1168. arXiv:2506.23693. (Full text read.)
 * Lakeland, B. S., Naylor, T., Haywood, R. D., Meunier, N., Rescigno, F., Dalal, S., et al. (2024). "The
   magnetically quiet solar surface dominates HARPS-N solar RVs during low activity." MNRAS 527, 7681
   (as cited by O'Sullivan et al. 2025; DOI not checked). arXiv:2311.16076. (Full text read.)
@@ -90,3 +90,8 @@ almost independent (SHO correlation -0.04 to 0.00 at 1 d), so time-domain models
 al. 2024 (`neid_solar_ford2024.md`) report 0.34-0.51 m/s out-of-sample on NEID daily means (about 0.4 with
 <= 1 h per day), below these supergranulation estimates; either the HARPS-N amplitudes are inflated by
 instrument terms, or CCF shape carries part of the supergranulation signal. Testable on our data.
+
+## Newer cards (added 2026-12-23)
+
+* tau Ceti with ESPRESSO keeps a white jitter of about 40 cm/s after a rotation GP, below the 58-65 cm/s that
+  the solar supergranulation model predicts: `precision_floors_espresso_hpf_2025_2026.md`.

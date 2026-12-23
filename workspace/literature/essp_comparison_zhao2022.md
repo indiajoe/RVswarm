@@ -63,3 +63,8 @@ time-domain methods and higher S/N (see `neid_solar_ford2024.md`).
 ## Not verified
 
 Per-method RMS values (their Table 7 / Figure 4) were not transcribed.
+
+## Newer cards (added 2026-12-23)
+
+* CALM, one of the methods applied to these stars: `calm_ccf_linear_model_debeurs2024.md`. Later RVs of HD
+  34411 and tau Ceti: `linearized_rv_extraction_shahaf.md`.

@@ -92,3 +92,9 @@ long-period planets (my remark; not quantified by the authors).
 The original formula of V_asy and the Nardetto et al. (2006) paper (I read the abstract of Figueira et al.
 and the definitions restated by Lanza et al. only). The 10-40 % / 60-90 % limits are those stated by Lanza
 et al. (2018); other pipelines use 55-90 % for the lower range.
+
+## Newer cards (added 2026-12-23)
+
+* Bisector PCA of single solar lines, kernel regression on the Sun and central line moments:
+  `sun_line_shape_regressors_2019_2024.md`. NEID's FWHM steps between instrument eras:
+  `instrument_drifts_2023_2026.md`.

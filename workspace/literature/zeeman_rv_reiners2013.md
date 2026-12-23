@@ -64,3 +64,9 @@ planet-free by construction.
 
 `zeeman_unsigned_flux_lienhard2023.md` (uses the symmetric broadening signature as an indicator);
 `lsd_line_selection_bellotti2022.md` (tests Lande-factor-based line selection on M dwarfs: little gain).
+
+## Newer cards (added 2026-12-23)
+
+* Lines with high and with near-zero Lande factor for a differential RV:
+  `magnetic_line_lists_rittipruk2026.md`. AD Leo and EV Lac again: `chromaticity_carmenes_jeffers2025.md`,
+  `anticorrelated_line_families_larue2025.md`.

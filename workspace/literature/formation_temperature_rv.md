@@ -84,3 +84,8 @@ above a few m/s were removed by YARARA before the analysis.
 "Hot bin minus cool bin" is a generalisation of the wing-versus-core bisector idea applied per line with
 physically motivated grouping; with NEID solar S/N (about 1150 per pixel at 660 nm in the 4-exposure mean)
 the segment RVs should be measurable. Guess, not from the papers.
+
+## Newer cards (added 2026-12-23)
+
+* Solar RVs by formation temperature at high and low activity: `gp_temperature_binned_rvs_rescigno2025.md`.
+  Temperature shells as network input: `deep_learning_solar_spectra_gomezvargas2026.md`.

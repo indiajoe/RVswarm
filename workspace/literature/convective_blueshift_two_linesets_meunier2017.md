@@ -69,3 +69,11 @@ The regression version of the same idea - regress RV_0 on the planet-free differ
 instead of dividing by a physical (alpha - 1) - is what Cretignier et al. (2020) did successfully. It
 avoids the need to know alpha and shrinks the correction when the difference is noise-dominated, at the
 cost of a biased (attenuated) coefficient.
+
+## Newer cards (added 2026-12-23)
+
+* RVs of whole lines showed no dependence on depth in HARPS-N solar spectra, which weakens the two-line-set
+  idea; a slope against depth from line bottoms follows the plage area
+  (`convective_blueshift_plages_meunier2024.md`).
+* In a 2400 G model the shift in plage is not proportional to the quiet blueshift, as the algebra here assumes
+  (`line_microvariability_sun_dravins.md`).

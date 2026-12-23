@@ -88,3 +88,8 @@ Corrections in airmass, hour angle and cloud flags are planet-blind.
   can absorb power of planets with periods comparable to the eras (hundreds of days).
 * The 15-40 cm/s intra-day agreement between instruments is a realistic floor for instrument-plus-pipeline errors
   over hours; daily-level differences are larger.
+
+## Newer cards (added 2026-12-23)
+
+* NEID's unexplained step of August 2021, the size of the 2022 step per calibration source, and the 3.86 m/s
+  between the 2025 NEID and EXPRES solar RVs: `instrument_drifts_2023_2026.md`.

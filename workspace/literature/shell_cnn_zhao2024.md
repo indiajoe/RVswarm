@@ -66,3 +66,8 @@ The multi-task trick is independent of the network: any regression (ridge, PLS) 
 only feature directions that also predict shift-invariant indicators (reduced-rank / partial least squares
 on [FWHM, BIS, ...]) before being applied to RV. That is a small-data version of the same safeguard. My
 suggestion, not a published result.
+
+## Newer cards (added 2026-12-23)
+
+* The same shells used to return the shift itself: `deep_learning_solar_spectra_gomezvargas2026.md` (0.35 m/s
+  detected in 400 held-out days).
