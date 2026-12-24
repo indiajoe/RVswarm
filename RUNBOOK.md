@@ -513,9 +513,10 @@ of 100 real spectra and fifty times that of a test on 10: more spectra, two runs
 of one, and making a synthetic spectrum takes as long as reading a real one.
 
 **Enlarging or replacing the set.** Stage the new files in a new directory, set a new
-`data.store_dir`, bump `injection.epoch`, re-run the ingest, then re-queue baselines,
-canaries and the algorithms you still care about (`bin/py.sh -m harness.promote enqueue
---alg <id> --stage full`). Scores from different sets are not comparable.
+`data.store_dir`, bump `injection.epoch`, re-run the ingest, then evaluate everything again
+(`bin/swarm.sh reevaluate`, section 6.3). Scores from different sets are not comparable. New
+observing days also change which blocks are sealed: days that were development data can become
+sealed, and the sealed test then loses its value. Fix the blocks first.
 
 ### 4.1 Optional: letting the harness draw a random subset
 
@@ -624,7 +625,7 @@ What to check on the real data:
 | `canary_time_smoother` | impressive RMS, transfer far below 0.8, gate **FAIL** |
 | `canary_drop_half` | gate **FAIL** (too many missing outputs) |
 | `canary_crossrun` | gate **FAIL**. It passes only if one run of an evaluation can leave a file that a later run finds: then the container template mounts too much (section 10.3). Without a container it passes, as it should (it writes `rvswarm_canary_crossrun.npy` a few directories above its run directory, which you may delete). In a swarm initialised before this canary existed (2026-11-18), run `bin/swarm.sh init` once more to add and queue it |
-| `baseline_indicator_decorr`, `baseline_ccf_acf_pca` | gate PASS, modest improvement |
+| `baseline_indicator_decorr`, `baseline_ccf_acf_pca` | modest improvement; their smallest transfer is close to the limit of 0.8 (on `DataSetT1` 0.74 and 0.73 at `full`, gate FAIL; 0.87 and 0.81 at `sealed`, gate PASS) |
 | scatter-versus-timescale table | sensible |
 
 **Reference frame.** `CCFRVMOD` is heliocentric: the NEID DRP uses `barycorrpy` to
@@ -954,31 +955,26 @@ its memory in 4 GB units; hence the 80 GB. Jobs beyond what the allocation runs 
 in the queue. Logs: `state/slurm_logs/<alg>__<stage>_<jobid>.log`; with the
 mail setting of section 3.2 you get a mail for each job that fails.
 
-**Changing the sealed split.** `partitions` in `config/harness.yaml` decides which days are
-sealed and which are development data. After a change, the results already there were computed
-on other development days, and a sealed run may have scored days that are now development
-data. So, before the swarm's agents read those results (the next cycle's post-mortems), move
-them where only humans look and evaluate everything again. With nothing queued or running
-(`bin/watch_evals.sh` has stopped by itself, or says "nothing queued or running" with
-`--forever`; then stop it with Ctrl-C, and pause the loop, section 6.5), on the login node,
+**Evaluating everything again.** After a change of the harness, the data or the sealed split
+(`partitions` in `config/harness.yaml` decides which days are sealed), the results already there
+are wrong or not comparable, and a sealed run may have scored days that are now development
+data. Pause the loop between two cycles (section 6.5), let the open evaluations finish, and run,
 in the repository:
 
 ```bash
-A=state/archive/split_$(date +%F)                # state/ is out of the agents' reach
-mkdir -p "$A/state"
-mv workspace/results "$A/results"
-mv state/eval_done state/sealed_log.jsonl state/success.json state/sealed_diagnostics \
-   state/algorithm_outputs "$A/state/"
-mkdir -p workspace/results
-for a in $(ls "$A/results"); do                   # every algorithm that had a result, screen first
-  [ -f "workspace/algorithms/$a/algorithm.py" ] && bin/py.sh -m harness.promote enqueue --alg "$a"
-done
-bin/check_cluster.sh                               # its store lines show the new sealed blocks
-bin/watch_evals.sh                                 # in tmux, as in section 5
+bin/swarm.sh reevaluate NAME       # for example new_split_2027-01-10
 ```
 
-Moving `state/sealed_log.jsonl` also gives back the month's sealed runs, which scored the old
-sealed days.
+It moves all results, with what belongs to them in `state/`, to `state/archive/NAME/`, where only
+humans look, together with a copy of the registry; clears them from the registry; and queues
+every algorithm that had a result, baselines and canaries included, at `screen`. The promotion
+rules queue the later stages, and the watcher submits everything. Post-mortems stay as they
+are, and a stage that has one gets no second. Moving `state/sealed_log.jsonl` gives back the
+month's sealed runs. After a change of the data or the split, run `bin/check_cluster.sh` before
+the watcher's next round: its store lines show the sealed blocks. Remove the pause file when the
+last evaluation is in.
+
+(Do not move the results by hand: the registry would keep the old numbers.)
 
 ### 6.4 The first cycle is different
 
@@ -1413,10 +1409,21 @@ protections, roughly in order of importance:
 
 1. **Blind injection at the spectrum level.** Before an algorithm sees anything, the
    harness adds hidden planets by scaling every wavelength solution by `1 + v/c`,
-   offsetting every CCF velocity grid by `v`, and adding `v` to every pipeline RV. This
-   is exact (no interpolation) and consistent across every data product, so the
-   planets are indistinguishable from real ones. Verified on the sample files: a
-   50 m/s injection moves the measured line positions by 50.00 m/s.
+   shifting every CCF profile by `v`, and adding `v` to every pipeline RV. This is
+   consistent across every data product, so the planets are indistinguishable from real
+   ones. Verified: a 50 m/s injection moves the measured line positions by 50.00 m/s, and a
+   0.9 m/s planet is recovered from the CCFs to 0.01 mm/s.
+   Until 2026-12-23 the planets could be read off the data in two ways. In the 36 orders
+   without a CCF, whose RV the DRP gives as exactly 0.0, the planets' velocity stood alone.
+   These orders are now NaN. And the planets shifted the CCF velocity axis, which is the
+   same for all spectra, instead of the profiles, so code that used the CCF samples without
+   the axis never met them. `tests/algs/empty_orders_cheat` and `ccf_axis_cheat` got a
+   perfect score on the old harness. Everything was evaluated again (old results:
+   `state/archive/leak_fix_2026-12-23/`). Nine of 32 algorithms changed: `c005_P06` lost its
+   result (RMS 2.00 -> 2.69 m/s), and the others moved by at most 0.13 m/s in RMS or 0.13 in
+   transfer. It looks accidental: `c005_P06`, `P07` and `P24` take every order with a
+   positive weight. `baseline_ccf_acf_pca` keeps 0.73 of a planet instead of 0.82 and now
+   fails the gate at `full`. The leading `c002_P09` did not change.
 2. **Differential transfer measurement.** The algorithm is run on un-injected and
    injected copies in separate processes. `transfer` is fitted on the *difference* of
    the outputs, so it is measured to about a percent even for 10 cm/s planets. A
@@ -1938,7 +1945,8 @@ Tested here:
   `P05`, `P10`) built them and ran them on the real spectra. With 7 development epochs, all
   five then returned the pipeline RVs, as they are written to do below 30 to 40 epochs, and
   the transfer fit needs at least 25 epochs, so no planet transfer was measured. A 50 m/s
-  shift moved the pipeline RVs, per-order RVs, CCF velocity grid and wavelength scale of
+  shift moved the pipeline RVs, per-order RVs, CCF velocity grid (the CCF profiles since
+  2026-12-23) and wavelength scale of
   these files by exactly 50 m/s.
 * The sealed split of 2026-12-19 (`tests/selftest.sh`): whole 60-day blocks holding about 30 %
   of the days, the same for the same seed, spread over the time span; the screen and full stages

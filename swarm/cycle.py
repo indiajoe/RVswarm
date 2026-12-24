@@ -1796,9 +1796,10 @@ def costs(ledger: str | Path | None = None) -> None:
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("cmd", choices=["init", "run", "loop", "status", "costs", "timing", "move", "import", "archive",
-                                    "codelib"])
+                                    "reevaluate", "codelib"])
     ap.add_argument("target", nargs="?", help="import: the bundle directory written by `move`; "
-                                              "archive: a name for the copy in trials/")
+                                              "archive: a name for the copy in trials/; "
+                                              "reevaluate: a name for the old results in state/archive/")
     ap.add_argument("--only", choices=PHASES)
     ap.add_argument("--slow-minutes", type=float, help="timing: split proposers and families at this many minutes per run")
     ap.add_argument("--to", help="move: the destination swarm directory")
@@ -1836,6 +1837,9 @@ def main(argv=None) -> None:
             ap.error("archive needs a NAME, e.g. trial2_2026-11-21")
         from . import trials
         return trials.archive(a.target, a.reset, a.keep_literature)
+    if a.cmd == "reevaluate":
+        from . import trials
+        return trials.reevaluate(a.target)
     if a.cmd in ("timing", "move", "import"):
         from . import transfer
         if a.cmd == "timing":

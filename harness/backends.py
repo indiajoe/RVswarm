@@ -140,6 +140,7 @@ class SynthBackend:
         self.order_rv = orv
         self.order_wt = np.tile(good.astype(float), (n, 1))
         self.rv = np.nanmean(orv, axis=1)
+        orv[:, 101:116], self.order_wt[:, 101:116] = 0.0, 1.0    # as in the DRP files: no CCF, "RV" 0.0, positive weight
         self.rv_sum = self.rv + rng.normal(0, 0.05, n)
         self._good = good
         self.ssbz = np.tile((400 * np.sin(2 * np.pi * tday / 365.25) - 300 * np.sin(ha))[:, None]

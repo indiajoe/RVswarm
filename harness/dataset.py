@@ -1,7 +1,7 @@
 """The only object an algorithm receives: a view of solar observations.
 
 Any hidden planetary signal has already been applied consistently to every
-RV-bearing quantity (wavelength solutions, CCF velocity grids, pipeline RVs).
+RV-bearing quantity (wavelength solutions, CCF profiles, pipeline RVs).
 The shift is held in closures only, never as an attribute.
 """
 from __future__ import annotations
@@ -13,6 +13,18 @@ import numpy as np
 from . import l2io
 
 C_MS = 299_792_458.0
+
+
+def _shift_profiles(c: np.ndarray, d: np.ndarray) -> np.ndarray:
+    """Profiles c [n, ..., n_vel] moved by d [n] grid steps, |d| << 1: c(k - d) to second order in d, with
+    fourth-order differences. Unchanged, bit by bit, where d is 0 (every run without hidden planets)."""
+    for i in np.flatnonzero(d):
+        x = c[i].astype(np.float64)
+        d1, d2 = np.gradient(x, axis=-1), np.zeros_like(x)
+        d1[..., 2:-2] = (x[..., :-4] - 8.0 * x[..., 1:-3] + 8.0 * x[..., 3:-1] - x[..., 4:]) / 12.0
+        d2[..., 1:-1] = x[..., :-2] - 2.0 * x[..., 1:-1] + x[..., 2:]
+        c[i] = x - d[i] * d1 + 0.5 * d[i] ** 2 * d2
+    return c
 
 
 class SolarDataset:
@@ -36,7 +48,11 @@ class SolarDataset:
         self.rv_pipeline = ro(backend.rv[idx] + v)              # m/s, order-weighted CCF RV
         self.rv_pipeline_sum = ro(backend.rv_sum[idx] + v)      # m/s, summed-CCF RV
         self.rv_pipeline_err = ro(backend.rv_err[idx])          # m/s, photon-limited estimate
-        self.order_rv = ro(backend.order_rv[idx] + v[:, None])  # (n_obs, n_orders) m/s, NaN = unused
+        # The DRP writes 0.0 for an order without a CCF. That is no measurement: once a hidden planet is added to it,
+        # it would hand out the planet's velocity without any noise. So it is NaN, like the orders without an entry.
+        order_rv = np.array(backend.order_rv[idx], dtype=np.float64)
+        order_rv[order_rv == 0.0] = np.nan
+        self.order_rv = ro(order_rv + v[:, None])               # (n_obs, n_orders) m/s, NaN = no CCF
         self.order_weight = ro(backend.order_wt[idx])
         self.scalar_names = tuple(backend.scal_names)
         self.activity_names = tuple(backend.act_names)
@@ -59,9 +75,10 @@ class SolarDataset:
             sel = np.arange(idx.size) if sel is None else np.atleast_1d(np.asarray(sel))
             if sel.dtype == bool:
                 sel = np.nonzero(sel)[0]
-            vel = (c_start[sel, None] + c_step[sel, None] * np.arange(backend.n_vel)[None, :]
-                   + v[sel, None] / 1e3)
-            return vel, backend.ccf(idx[sel])
+            # The planet shifts the profile, not the velocity axis: the axis is the same for every spectrum in the
+            # DRP files, so a shifted axis would show the planet's velocity to whoever reads its first value.
+            vel = c_start[sel, None] + c_step[sel, None] * np.arange(backend.n_vel)[None, :]
+            return vel, _shift_profiles(backend.ccf(idx[sel]), v[sel] / 1e3 / c_step[sel])
 
         def ccf_batches(batch_size=256):
             """Iterate (obs_indices, velocity, ccf) over the whole dataset in time order."""

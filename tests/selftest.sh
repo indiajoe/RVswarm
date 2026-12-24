@@ -24,6 +24,9 @@ check native_c_code        True  tests/algs/native_c
 check forbidden_native     audit tests/algs/bad_native
 # runs of one evaluation cannot pass information to each other through files the harness controls
 check crossrun_cheat       False tests/algs/crossrun_cheat
+# hidden planets cannot be read off the data itself: orders without a CCF, the velocity axis of the CCFs
+check empty_orders_cheat   False tests/algs/empty_orders_cheat
+check ccf_axis_cheat       False tests/algs/ccf_axis_cheat
 # pre-check: an algorithm that does not reduce the pipeline scatter gets no injection runs at screen
 res=$(RVSWARM_ALLOW_UNSANDBOXED=1 RVSWARM_TEST_BACKEND='{"kind": "synth", "seed": 3, "n_days": 900, "obs_per_day": 1, "day_keep": 0.33}' \
       "$PY" -m harness.evaluate --alg-dir tests/algs/no_gain --stage screen --out-root "$OUT/no_gain" | tail -1)
@@ -114,5 +117,43 @@ then echo "ok    sealed_blocks_and_period_cap"; else echo "FAIL  sealed_blocks_a
 # residual diagnostics: every file in harness/residual_diagnostics/ runs and respects the limits
 if "$PY" -m harness.residual_diagnostics check > "$OUT/residual_diagnostics.txt" 2>&1; then
   echo "ok    residual_diagnostics"; else echo "FAIL  residual_diagnostics (see: bin/py.sh -m harness.residual_diagnostics check)"; fail=1; fi
+# what they say about slow changes: the scatter without them, never the slow change itself; and same-day pairs
+if "$PY" - <<'PYCHECK'
+import sys
+from types import SimpleNamespace
+import numpy as np
+from harness import config
+from harness.residual_diagnostics import Epochs, run_all, to_markdown
+rng = np.random.default_rng(1)
+n = 400                                                      # 200 days with two spectra each, 2021 to 2025
+day = np.repeat(2459250 + np.sort(rng.choice(1700, n // 2, replace=False)), 2)
+time = day + np.tile([0.20, 0.27], n // 2)
+year = np.floor(2000 + (time - 2451545.0) / 365.25).astype(int)
+drift = np.choose(year - year.min(), [-2.5, -1.0, 0.5, 1.25, 4.75])
+rv = drift + np.repeat(rng.normal(0, 1.0, n // 2), 2) + np.tile([-0.25, 0.25], n // 2)      # same-day pairs differ by 0.5
+be = SimpleNamespace(day=day, time=time, rv=rv, rv_err=np.full(n, 0.06), scal_names=["FWHMMOD", "EXTSNR"], act_names=["CaIIHK"],
+                     scalars=np.column_stack([7.07 + 0.01 * drift, np.full(n, 500.0)]), act_val=(0.2 + 0.01 * drift)[:, None])
+ep = Epochs(be, np.arange(n), rv - 0.5 * drift)              # "corrected": half of the drift is left
+e = {x["name"]: x for x in run_all(ep, config.load())}
+text = to_markdown(list(e.values()))
+d = ep.pipeline
+want = np.sqrt(np.mean([(d[i] - d[np.floor(ep.decimal_year) == np.floor(ep.decimal_year[i])].mean()) ** 2 for i in range(ep.n)]))
+rms = {r[0]: r[1:] for r in e["within_years"]["tables"][0]["rows"]}
+within = [float(x) for x in rms["RMS after subtracting each year's mean"]]
+years = e["seasons"]["tables"][1]
+means = [f"{d[np.floor(ep.decimal_year) == y].mean():.3g}" for y in np.unique(np.floor(ep.decimal_year))]
+same = e["timescales"]["tables"][0]["rows"][0]
+problems = [w for w, bad in (
+    ("RMS within years", abs(within[1] - want) > 0.01 or abs(within[0] - within[1]) > 0.01),
+    ("RMS of all epochs", not float(rms["RMS, all epochs"][1]) > 1.5 * within[1]),
+    ("yearly mean RVs published", any("mean (m/s)" in h for h in years["header"]) or any(m in c for r in years["rows"] for c in r for m in means)),
+    ("yearly means of the indices", float(years["rows"][0][4]) > float(years["rows"][-1][4])),
+    ("same-day pairs", same[0] != "same day" or same[1] != "200" or abs(float(same[3]) - 0.5 / np.sqrt(2)) > 0.002),
+    ("a table failed", any(x.get("error") for x in e.values()) or "same day" not in text)) if bad]
+if problems:
+    print("residual diagnostics, wrong:", problems, within, want, years, same)
+sys.exit(1 if problems else 0)
+PYCHECK
+then echo "ok    residual_diagnostics_slow_changes"; else echo "FAIL  residual_diagnostics_slow_changes"; fail=1; fi
 rm -rf "$OUT"
 [ $fail = 0 ] && echo "ALL SELF-TESTS PASSED" || { echo "SELF-TEST FAILURES"; exit 1; }

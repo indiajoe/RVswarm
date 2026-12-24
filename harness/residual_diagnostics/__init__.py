@@ -63,6 +63,7 @@ class Epochs:
       err            photon-noise uncertainty of the pipeline RV per epoch (m/s)
     Methods (each returns an epoch array, or None when the quantity is not in the data):
       covariate(key) -> (label, array) for the derived quantities in COVARIATES
+      same_day_differences() -> RV differences between single spectra of the same day (corrected, pipeline)
       scalar(name)   -> any header scalar: FWHMMOD, BISMOD, ZENITH, WVAPOR, CCDTEMP, ENV* ...
       activity(name) -> any DRP activity index: CaIIHK, Ha06_1, NaI, CaIRT1 ...
     """
@@ -74,6 +75,7 @@ class Epochs:
         self._day = np.asarray(be.day[idx])
         self._w = 1.0 / np.clip(np.asarray(be.rv_err[idx], float), 1e-3, None) ** 2
         self._ok = np.isfinite(c0) & np.isfinite(be.rv[idx])
+        self._c0 = c0
         days = np.unique(self._day) if days is None else np.asarray(days)
         _, cd, _ = score.daily_bin(self._day, np.where(self._ok, c0, np.nan), self._w, self._min_obs, days)
         keep = np.isfinite(cd)
@@ -98,6 +100,16 @@ class Epochs:
     def _bin(self, x) -> np.ndarray:
         x = np.asarray(x, dtype=float)
         return score.daily_bin(self._day, np.where(self._ok, x, np.nan), self._w, self._min_obs, self._days)[1]
+
+    def same_day_differences(self) -> tuple[np.ndarray, np.ndarray]:
+        """RV differences (m/s) of all pairs of single spectra taken on the same scored day: corrected, pipeline."""
+        out = [], []
+        for d in self._days:
+            i = np.flatnonzero((self._day == d) & self._ok)
+            a, b = np.triu_indices(i.size, 1)
+            for x, o in zip((self._c0, np.asarray(self._be.rv[self._idx], float)), out):
+                o.append(x[i[b]] - x[i[a]])
+        return tuple(np.concatenate(o) if o else np.zeros(0) for o in out)
 
     def scalar(self, name: str):
         names = list(self._be.scal_names)

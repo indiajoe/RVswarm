@@ -1,4 +1,5 @@
 """Keep a finished trial (or any other stage of this swarm) and, if asked, start again at cycle 1.
+Below that, `reevaluate`: evaluate every algorithm again after a change of the harness or the data.
 
     bin/swarm.sh archive NAME [--reset [--keep-literature]]
 
@@ -32,7 +33,10 @@ import time
 from contextlib import redirect_stdout
 from pathlib import Path
 
-from .cycle import STATE, costs, init, swarm_lock
+from harness import promote
+
+from . import registry
+from .cycle import PAUSE_FILE, STATE, costs, init, load_state, pending_tickets, swarm_lock
 from .tools import ROOT, WORKSPACE
 
 TRIALS = ROOT / "trials"
@@ -236,3 +240,57 @@ def archive(name: str, reset: bool = False, keep_literature: bool = False) -> No
         print("The next `bin/swarm.sh run` starts cycle 1"
               + (" and skips the literature build (a library is in place)."
                  if (WORKSPACE / "literature" / "INDEX.md").exists() else " with the literature build."))
+
+
+# What belongs to the results: outputs, sealed diagnostics and the record of sealed runs. Finished tickets go too.
+RESULTS_IN_STATE = ("eval_done", "sealed_log.jsonl", "success.json", "sealed_diagnostics", "algorithm_outputs")
+
+
+def reevaluate(name: str) -> None:
+    """bin/swarm.sh reevaluate NAME: evaluate every algorithm that has a result again, from `screen` on.
+
+    For a change that makes the old numbers invalid or incomparable: of the harness, the data or the sealed split.
+    The results move to state/archive/NAME/, out of the agents' reach, with a copy of the registry. The registry
+    forgets them: by itself it takes in only a result from a run directory of another name and never drops one, so
+    it would keep the old numbers. One screen ticket per algorithm is queued; the promotion rules queue the later
+    stages. Post-mortems stay, and a stage that has one gets no second. No API call is made. The loop must be paused
+    between two cycles, or stopped."""
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,80}", name or ""):
+        raise SystemExit("reevaluate needs a NAME of letters, digits, '_', '-' and '.', e.g. new_split_2026-12-23")
+    dest = STATE / "archive" / name
+    if dest.exists():
+        raise SystemExit(f"{dest} already exists: choose another name")
+    if load_state()["done"]:
+        raise SystemExit("A cycle is under way. Pause the loop (touch state/pause_swarm) and let the cycle finish first.")
+    pending = pending_tickets()
+    if pending:
+        raise SystemExit(f"{len(pending)} evaluation(s) are queued or running ({', '.join(pending[:5])}): let them finish first.")
+    if PAUSE_FILE.exists():                          # a paused loop keeps its lock, but touches nothing until it goes on
+        return _reevaluate(dest)
+    with swarm_lock():
+        return _reevaluate(dest)
+
+
+def _reevaluate(dest: Path) -> None:
+    reg = registry.load()
+    algs = [pid for pid, p in reg["proposals"].items()
+            if p.get("results") and not p.get("moved_to") and (WORKSPACE / "algorithms" / pid / "algorithm.py").exists()]
+    if not algs:
+        raise SystemExit("No algorithm has a result: nothing to evaluate again.")
+    (dest / "state").mkdir(parents=True)
+    shutil.copy2(registry.REG_FILE, dest / "registry.json")
+    (dest / "results").mkdir()
+    for pid in algs:
+        if (WORKSPACE / "results" / pid).is_dir():
+            (WORKSPACE / "results" / pid).rename(dest / "results" / pid)
+    for n in RESULTS_IN_STATE:
+        if (STATE / n).exists():
+            (STATE / n).rename(dest / "state" / n)
+    for pid in algs:
+        reg["proposals"][pid].pop("results")
+        reg["proposals"][pid]["status"] = "queued:screen"
+    registry.save(reg)
+    for pid in algs:
+        promote.enqueue(pid, "screen")
+    print(f"The results of {len(algs)} algorithms are in {dest.relative_to(ROOT)}/. All {len(algs)} are queued at screen; "
+          "the promotion rules queue the later stages. bin/watch_evals.sh or bin/submit_eval.sh submits them.")

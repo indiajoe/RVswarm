@@ -58,7 +58,7 @@ partitions:
 
 injection:
   # Blind planets are injected by Doppler-shifting the wavelength solution, the
-  # CCF velocity grid and every pipeline RV *before* an algorithm sees the data.
+  # CCF profiles and every pipeline RV *before* an algorithm sees the data.
   epoch: 1                   # bump to re-draw all hidden signals (then re-run baselines)
   bands_days: [[2, 6], [6, 15], [15, 40], [40, 120], [120, 400]]   # one planet per band
   k_range_ms: [0.08, 0.25]   # semi-amplitude, log-uniform, m/s

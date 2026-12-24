@@ -287,4 +287,75 @@ check("status names the configuration files, the pause, the watcher's last round
       in text and "progress tables: not exported by `loop` yet" in text, text)
 C.PAUSE_FILE.unlink()
 
+print("--- 8. `reevaluate`: every algorithm again after a change of the harness or the data")
+from swarm import registry as R       # noqa: E402
+from swarm import trials as TR        # noqa: E402
+
+WS = C.WORKSPACE
+for d in ("eval_queue", "eval_submitted"):             # tickets left by the checks above
+    for f in (C.STATE / d).glob("*.json"):
+        f.unlink()
+for pid, eff in (("c001_P01", 1.9), ("c001_P02", 2.1), ("baseline_x", 2.7)):
+    (WS / "algorithms" / pid).mkdir(parents=True)
+    (WS / "algorithms" / pid / "algorithm.py").write_text("def run(ctx):\n    return {}\n")
+    (WS / "algorithms" / pid / "algorithm.yaml").write_text("name: x\nfamily: F01\nresources: {cpus: 1, mem_gb: 4, hours: 0.2}\n")
+
+
+def result(pid, stage, eff):
+    d = WS / "results" / pid / f"{stage}_01"
+    d.mkdir(parents=True)
+    (d / "metrics.json").write_text(json.dumps({"stage": stage, "status": "ok", "run_dir": d.name, "effective_rms": eff}))
+    (d / "DONE").write_text("ok")
+
+
+reg = {"families": {}, "redirects": {}, "assignments": {}, "notes": [], "proposals": {
+    p: {"title": p, "status": "queued:screen", "cycle": 1, "family": "F01", "postmortems": ["screen"]}
+    for p in ("c001_P01", "c001_P02", "baseline_x", "c001_P03")}}
+for pid, eff in (("c001_P01", 1.9), ("c001_P02", 2.1), ("baseline_x", 2.7)):
+    result(pid, "screen", eff)
+result("c001_P01", "full", 1.8)
+for pid, p in reg["proposals"].items():
+    C.refresh_results(pid, p)
+R.save(reg)
+(C.STATE / "success.json").write_text("{}")
+
+
+def refused(name="again"):
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            TR.reevaluate(name)
+    except SystemExit as e:
+        return str(e)
+    return ""
+
+
+C.save_state({"cycle": 2, "done": ["sync_results"], "seminar_topics": [], "last_finished": 1.0})
+check("refused while a cycle is under way", "under way" in refused(), refused())
+C.save_state({"cycle": 2, "done": [], "seminar_topics": [], "last_finished": 1.0})
+(C.STATE / "eval_queue").mkdir(exist_ok=True)
+(C.STATE / "eval_queue" / "t.json").write_text(json.dumps({"alg_id": "c001_P01", "stage": "full"}))
+check("refused while an evaluation is queued or running", "1 evaluation(s)" in refused(), refused())
+(C.STATE / "eval_queue" / "t.json").unlink()
+check("and nothing was moved by the refusals", (WS / "results" / "c001_P01" / "full_01").is_dir()
+      and not (C.STATE / "archive" / "again").exists())
+C.PAUSE_FILE.touch()
+said = refused()
+reg = R.load()
+queued = sorted(p.stem for p in (C.STATE / "eval_queue").glob("*.json"))
+check("the old results and the old registry are kept in state/archive, out of the agents' reach", said == ""
+      and (C.STATE / "archive" / "again" / "results" / "c001_P01" / "full_01" / "metrics.json").exists()
+      and (C.STATE / "archive" / "again" / "state" / "success.json").exists()
+      and "results" in json.loads((C.STATE / "archive" / "again" / "registry.json").read_text())["proposals"]["c001_P02"]
+      and not list((WS / "results").iterdir()), said)
+check("every algorithm that had a result is queued at screen, one without is not",
+      queued == ["baseline_x__screen", "c001_P01__screen", "c001_P02__screen"]
+      and all("results" not in p for p in reg["proposals"].values()), queued)
+result("c001_P01", "screen", 2.6)                      # the new evaluation: same directory name, another number
+C.refresh_results("c001_P01", reg["proposals"]["c001_P01"])
+check("the registry takes in the new number and has no trace of a stage that is not reached again",
+      {s: r["effective_rms"] for s, r in reg["proposals"]["c001_P01"]["results"].items()} == {"screen": 2.6},
+      reg["proposals"]["c001_P01"].get("results"))
+check("a name in use is refused", "already exists" in refused() or "evaluation(s)" in refused(), refused())
+C.PAUSE_FILE.unlink()
+
 finish(tmp)

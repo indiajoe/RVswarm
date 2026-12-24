@@ -6,7 +6,8 @@ from harness.residual_diagnostics import periodogram, sine_amplitudes
 TITLE = "Where in time the residual variation sits"
 ABOUT = ("First table: the structure function, sqrt(mean squared difference / 2) over pairs of epochs "
          "separated by the given lag. White noise gives the same value at every lag; a value rising with lag "
-         "means slow (red) structure, and the lag where it rises tells the timescale. Second: the strongest "
+         "means slow (red) structure, and the lag where it rises tells the timescale. Its first row compares "
+         "single spectra of the same day (the other rows: daily means). Second: the strongest "
          "periodicities left in the corrected RVs. Third: the largest best-fitting sinusoid in bands where "
          "solar rotation and seasonal effects are expected.")
 
@@ -21,7 +22,8 @@ def compute(ep):
     lag = np.abs(t[j] - t[i])
     dc, dp = c[j] - c[i], p[j] - p[i]
     ok = np.isfinite(dc) & np.isfinite(dp)
-    sf = []
+    sc, sp = ep.same_day_differences()
+    sf = [["same day", int(sc.size)] + [float(np.sqrt(np.mean(x ** 2) / 2)) if x.size >= 10 else None for x in (sc, sp)]]
     for lo, hi in LAGS:
         m = ok & (lag >= lo) & (lag < hi)
         k = int(m.sum())
