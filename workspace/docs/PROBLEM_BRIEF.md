@@ -14,7 +14,7 @@ spectrograph (WIYN 3.5 m, Kitt Peak; R ~ 110,000; 380-930 nm) spread over about 
 years: roughly 500 spectra, each the mean of 16 consecutive exposures (about 20 minutes)
 that already integrates over the solar p-mode oscillations, with a photon-noise RV
 uncertainty near 6 cm/s, well below the goal. They are
-sparse in time (typically one spectrum on an observing day, days apart), like a
+sparse in time (mostly one spectrum on an observing day, days apart), like a
 realistic survey of another star. The Sun's true centre-of-mass RV in these data is
 constant (the pipeline RVs are heliocentric), so every variation is nuisance signal
 -- a perfect laboratory. The set may later grow to 1000-2000 spectra.

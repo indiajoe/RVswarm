@@ -155,7 +155,7 @@ Attributes (read-only NumPy arrays, length `n_obs`, sorted by time):
 | `day` | integer observing-day label (one value per calendar day of observing) |
 | `rv_pipeline`, `rv_pipeline_err` | NEID DRP order-weighted CCF RV and its photon-noise estimate, m/s |
 | `rv_pipeline_sum` | DRP RV from the summed CCF, m/s |
-| `order_rv`, `order_weight` | `[n_obs, 122]` per-order DRP CCF RVs (m/s; NaN where the DRP has none) and DRP order weights |
+| `order_rv`, `order_weight` | `[n_obs, 122]` per-order DRP CCF RVs (m/s) and DRP order weights. NaN in the 45 orders without a CCF, 29 of which have a positive weight: leave them out (DATA_DESCRIPTION, "Pipeline CCFs") |
 | `physical_order` | `[122]` echelle order number of each 0-based order index (173 at index 0 ... 52 at index 121) |
 | `scalar_names`, `activity_names` | available names for the two accessors below |
 | `has_spectra` | True when `spectrum()` is available |
@@ -283,12 +283,15 @@ Python and follows the rules of section 5.
    Otherwise the code runs again on copies with hidden circular-orbit planets (one per
    period band between 2 and 400 days, semi-amplitudes of order 10-25 cm/s)
    Doppler-injected at the spectrum level.
-2. Outputs are combined per epoch (observing day) with fixed pipeline weights; with one
-   spectrum per day an epoch is a single observation.
+2. Outputs are combined per epoch (observing day), weighted with 1/`rv_pipeline_err`^2; with
+   one spectrum per day an epoch is a single observation.
 3. **RMS** = standard deviation over epochs of `rv_clean` of the un-injected run.
 4. **Transfer** per planet = recovered / injected amplitude, from the difference
    between injected and un-injected outputs. It must lie in [0.8, 1.2] for every
-   planet, with little phase distortion (the *gate*).
+   planet, with little phase distortion (the *gate*). All hidden planets are fitted together,
+   each with a sine and a cosine at its true period and phase, plus a constant. In the reports,
+   `quadrature` is the out-of-phase coefficient over the injected amplitude, and `distortion`
+   the RMS of (difference - injected signal) over the RMS of the injected signal.
 5. **Effective RMS** = RMS / min(1, smallest transfer). This is the ranking metric.
 6. Goal: gate passed and effective RMS below 0.20 m/s, confirmed on sealed data that no
    one has developed against.
@@ -297,11 +300,14 @@ Every development-data report also has a section **Residual diagnostics**, compu
 the harness from the un-injected run: the shape of the residual distribution;
 correlations of the corrected RVs with observing conditions (barycentric correction,
 solar zenith angle and airmass, hour angle, water vapour) and with activity indicators
-(FWHM, bisector, Ca II H&K, H-alpha); the structure function and the periodicities left;
-mean and RMS per season and per year. Each is shown next to the same statistic for the
-pipeline RVs. Use them to find what structure is left in the residuals. The human
-scientists maintain this list: ask for another diagnostic with a `REQUEST TO HUMANS:`
-line in a post-mortem. Sealed reports contain none.
+(FWHM, bisector, Ca II H&K, H-alpha); the RMS and the same correlations after each calendar
+year's mean is subtracted; the structure function, from pairs on the same day upwards, and
+the periodicities left; mean and RMS per season; RMS per year next to the yearly means of
+Ca II H&K, FWHM and S/N. The RVs' statistics are shown next to those of the pipeline RVs. Use them
+to find what structure is left in the residuals. The human scientists maintain this list:
+ask for another diagnostic with a `REQUEST TO HUMANS:` line in a post-mortem. Sealed reports
+contain none. Asked for and declined: the yearly mean RVs or any fit of the slow drift, how
+the hidden planets changed an algorithm's inputs or metrics, and the distortion in cm/s.
 
 Stages: `screen` (development data, 1 injection) -> `full` (development
 data, 2 injections; its un-injected run is the screen one when the code is unchanged) ->

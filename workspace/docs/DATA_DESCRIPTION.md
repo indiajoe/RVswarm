@@ -7,10 +7,11 @@ Facts below were measured on real files; treat them as reliable.
 * Sun-as-a-star through the NEID solar feed (integrating sphere, HR fibre), `OBSTYPE=Eng`,
   `OBJECT=Sun`. The instrument takes 55 s exposures at about 93 s cadence. **Each spectrum you
   are given is the mean of 16 consecutive exposures spanning about 20 to 25 minutes**
-  (header scalar `NCOMBINE` = 16; always read it, do not assume it), which integrates
-  over several periods of the 5-minute p-mode oscillations and part of the granulation
-  signal. The frames were each shifted to the barycentric frame, interpolated onto the
-  wavelength grid of the first frame and averaged. The photon-noise RV uncertainty of
+  (header scalar `NCOMBINE`: 16, but 14 for about one spectrum in six; read it, do not
+  assume it), which integrates over several periods of the 5-minute p-mode oscillations and
+  part of the granulation signal. The frames were aligned after the barycentric correction,
+  interpolated onto the wavelength grid of the first frame and averaged: `wave` is that
+  frame's grid (see "Reference frame"). The photon-noise RV uncertainty of
   such a spectrum is about 0.06 m/s, well below the 0.20 m/s goal, so the scatter you
   have to remove is almost entirely stellar and instrumental. The properties below were
   checked on earlier sample files that combined 4 frames; for 16 frames expect the S/N
@@ -33,11 +34,13 @@ Facts below were measured on real files; treat them as reliable.
 * **The flux is already telluric-corrected** (divided by the DRP telluric model), and no
   telluric model arrays are provided. In saturated telluric cores (for example the O2 A
   band near 7600-7630 A) the division leaves wild values: mask such regions yourself.
-* **Sampling: about 500 such spectra over about five years**, curated by the human
-  scientists; typically a single spectrum on an observing day, with gaps of days between
-  them. There is no within-day time series: methods that rely on dense sampling in time
-  (intra-day modelling, nightly binning, short-timescale filters) have nothing to work
-  with, and data-driven models must be fitted on a few hundred spectra.
+* **Sampling: about 500 such spectra over about five years**, drawn at random by the human
+  scientists, with gaps of days between the observing days. Most days have a single
+  spectrum; about a third have two to four, mostly one to two hours apart (development data:
+  345 spectra on 236 days, 77 of them with more than one). That is no within-day time
+  series: methods that rely on dense sampling in time (intra-day modelling, nightly binning,
+  short-timescale filters) have nothing to work with, and data-driven models must be fitted
+  on a few hundred spectra.
 * Calibration fibre: etalon simultaneously. Wavelength solution: LFC + ThAr with a
   daily drift model (`WAVECAL=LFCplusThAr`, `DRIFTFUN=dailymodel0`).
 * The numbers quoted in the sections below were measured on single 55 s exposures
@@ -85,16 +88,17 @@ eccentricity). The DRP's CCF RVs (`rv_pipeline`, `order_rv`) are already in the
 heliocentric frame: the DRP (using barycorrpy) removes the observer's motion and the
 reflex motion of the Sun caused by all solar-system planets. No real planetary signal
 is left in them, so every variation in the un-injected pipeline RVs is solar activity
-or instrumental noise. The `ssb_z` value in the spectrum dict is the DRP's barycentric redshift;
-`wave * (1 + ssb_z)` removes most, **but not all**, of the observer's motion for solar
-data: between two spectra one hour apart, the stellar lines moved by 112 m/s in the
-observatory frame while `ssb_z * c` changed by 91 m/s. An algorithm that measures its
-own velocities from spectra must therefore remove the residual observer motion
-itself, for example by (a) anchoring its per-observation zero point to quantities that
-a planet shifts identically (careful: subtracting `rv_pipeline` outright removes the
-planet as well), or (b) computing the heliocentric velocity of Kitt Peak
-(longitude -111.600 deg, latitude +31.958 deg, altitude 2091 m) from standard
-ephemeris formulae and `time`.
+or instrumental noise.
+
+**The wavelengths `wave` are in the observatory frame; `wave * (1 + ssb_z)` is in the
+heliocentric frame.** The factor removes the whole of the observer's motion and the Sun's own
+reflex motion. Always apply it before you compare spectra: `ssb_z` is a small number (up to
+4.5e-6), but it stands for velocities between -1340 and +90 m/s. No further correction for
+the observer's motion is needed. Measured on 25 averaged spectra spread over five years, the
+positions of the solar lines vary by 320 m/s (rms) in `wave`, in step with `ssb_z`, and by
+2.9 m/s in `wave * (1 + ssb_z)`, like `rv_pipeline`; the difference from `rv_pipeline` does not
+depend on `ssb_z`. (Earlier versions of this document said that some of the motion remains.
+That was wrong.) Telluric lines stay fixed in `wave` and move in the heliocentric frame.
 
 ## Warning: line widths vary with the seasons although the velocities are corrected
 
@@ -134,11 +138,22 @@ Consequences:
 ## Pipeline CCFs
 
 * G2 ESPRESSO mask, 804 velocity steps of 0.25 km/s from about -100 to +100 km/s,
-  per order, in electrons. About 77 orders have a CCF (0-based order indices ~11-95); the
-  others are zeros. The summed-CCF minimum sits near -0.64 km/s, FWHM about 7.07 km/s,
+  per order, in electrons. The summed-CCF minimum sits near -0.64 km/s, FWHM about 7.07 km/s,
   BIS about -48 m/s.
-* `order_weight` is the DRP's per-order weight; `order_rv` exists for more orders
-  than have CCF weight.
+* **The mask covers less of the spectrum than NEID does.** 77 orders have a CCF: 0-based order
+  indices 11-69, 71-78, 80-84, 90-92, 94 and 95, from about 3750 to 7930 A. All other orders have
+  none: their CCF is zero and their `order_rv` is NaN, although `order_weight` is positive in 29
+  of them (10, 70, 79, 85-89, 93, 96-115). Select orders by their CCF or by a finite
+  `order_rv`, never by their weight alone.
+* To use the wavelengths outside the mask, build a line list for them from the spectra and
+  compute the CCFs or line velocities yourself. The bluest and reddest orders have too little
+  flux for a good RV.
+* `rv_pipeline` (the DRP's CCFRVMOD) is the centre of a Gaussian with an offset, fitted to the
+  weighted SUM of the order CCFs (a refit reproduces it to 2 mm/s). It is not the weighted mean
+  of `order_rv`. The weights change by a few per cent from epoch to epoch, so that each order's
+  share of the sum stays the same (to about 0.1 %) when the colour of the light changes.
+* `FITMODV0`, `FITMODV2` and `FITMODV3` are the offset (counts), the standard deviation (km/s) and
+  the amplitude (counts, negative) of that fit. The depth of the CCF is -`FITMODV3`/`FITMODV0`.
 
 ## Activity indices available via `ds.activity(name)`
 
