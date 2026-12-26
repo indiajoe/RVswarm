@@ -118,7 +118,7 @@ def run(ctx):
 | `ctx.native_library(openmp=False, flags=())`, `ctx.native_file(name)` | compiled-language support, section 5a |
 | `ctx.log(*parts)` | progress message, with the elapsed time |
 | `ctx.metric(name, value)` | record a scalar intermediate check for the result report |
-| `ctx.diagnostic(name, array)` | record a small array (periodogram, eigen-spectrum, coefficients...) for the result report. 20 MB total. |
+| `ctx.diagnostic(name, array)` | record a small array (eigen-spectrum, coefficients...) for the result report. 20 MB total. No periods or amplitudes left in the corrected RVs (section 6). |
 
 `ctx.metric` / `ctx.diagnostic` are how proposers get the intermediate checks they
 asked for. Reports on real data show what the algorithm itself prints and records only
@@ -134,7 +134,7 @@ in reduced form, so that per-epoch values of the data never reach the collaborat
 * the local self-test (`run_tests`, section 7): everything, unchanged.
 
 So put the numbers you need into `ctx.metric` and into short `ctx.diagnostic` arrays (an
-eigenvalue spectrum, a few coefficients, a coarse periodogram), not into log lines.
+eigenvalue spectrum, a few coefficients), not into log lines.
 
 ## 4. `SolarDataset`
 
@@ -211,7 +211,31 @@ only the orders you need and cache derived features with `ctx.scratch_file`.
   weights. General physical constants, atomic line lists typed into the code with a
   citation, and textbook ephemeris formulae are fine.
 * No hard-coded dates, observation ids or per-epoch corrections. The same code
-  must work on any time span of this instrument.
+  must work on any time span of this instrument. The only dates allowed in the code are those of
+  the two calibration changes in `DATA_DESCRIPTION.md`.
+* **No detrending.** The RVs must not be detrended in any way that could absorb a planet. No
+  function of time alone may be subtracted from them: no trend, polynomial, spline,
+  sinusoid, smoother or Gaussian process fitted to the RVs, and no offset or step per year
+  or season. This also holds for the fitted part of a nuisance column of a regression, and
+  for time under another name: an epoch number, an era label, or a quantity used because it
+  falls or rises steadily over the years (the S/N `EXTSNR`, for example). Such a term
+  removes the long-period planets and trends of real stars, and the hidden planets, with
+  periods up to 400 days, cannot show it.
+  - Allowed: time in the solar geometry (ephemeris); an activity signal computed from the
+    indicators alone, for example a Gaussian process conditioned on Ca II H&K and the
+    bisector but not on the RVs; and time used only to *estimate* the scaling factor (gain)
+    of an indicator, such as a fit to the fast variations only or a time column beside the
+    indicator in the regression, as long as nothing but the indicator times its gain is
+    subtracted.
+  - **Offsets at documented instrument changes.** The headers document two changes of the
+    wavelength calibration that moved many orders (`DATA_DESCRIPTION.md`, "Changes of the
+    wavelength calibration"). There, and nowhere else, an algorithm may apply a fixed offset
+    between before and after, per order or to the RV. Whether it does is your decision; name
+    in the specification the header entry that justifies it. Measure its size where a planet
+    cancels, in the differences between orders. Do not fit it to the RVs: it would absorb
+    part of a slow planet.
+  - The code reviewer rejects an algorithm that breaks this rule, and its scores do not count.
+    `c007_P23` subtracts a cubic trend in time; its results have been withdrawn.
 
 ## 5a. Other languages: C, C++, Fortran, Julia
 
@@ -287,27 +311,34 @@ Python and follows the rules of section 5.
    one spectrum per day an epoch is a single observation.
 3. **RMS** = standard deviation over epochs of `rv_clean` of the un-injected run.
 4. **Transfer** per planet = recovered / injected amplitude, from the difference
-   between injected and un-injected outputs. It must lie in [0.8, 1.2] for every
-   planet, with little phase distortion (the *gate*). All hidden planets are fitted together,
-   each with a sine and a cosine at its true period and phase, plus a constant. In the reports,
-   `quadrature` is the out-of-phase coefficient over the injected amplitude, and `distortion`
-   the RMS of (difference - injected signal) over the RMS of the injected signal.
+   between injected and un-injected outputs. All hidden planets are fitted together, each with a
+   sine and a cosine at its true period and phase, plus a constant. In the reports, `quadrature` is
+   the out-of-phase coefficient over the injected amplitude, and `distortion` the RMS of
+   (difference - injected signal) over the RMS of the injected signal.
+   The *gate*, for every planet: transfer within [0.8, 1.2] and |quadrature| at most 0.2, which
+   is a shift of the signal by about 3 % of its period. `distortion` is not part of it.
 5. **Effective RMS** = RMS / min(1, smallest transfer). This is the ranking metric.
 6. Goal: gate passed and effective RMS below 0.20 m/s, confirmed on sealed data that no
    one has developed against.
 
-Every development-data report also has a section **Residual diagnostics**, computed by
-the harness from the un-injected run: the shape of the residual distribution;
-correlations of the corrected RVs with observing conditions (barycentric correction,
-solar zenith angle and airmass, hour angle, water vapour) and with activity indicators
-(FWHM, bisector, Ca II H&K, H-alpha); the RMS and the same correlations after each calendar
-year's mean is subtracted; the structure function, from pairs on the same day upwards, and
-the periodicities left; mean and RMS per season; RMS per year next to the yearly means of
-Ca II H&K, FWHM and S/N. The RVs' statistics are shown next to those of the pipeline RVs. Use them
-to find what structure is left in the residuals. The human scientists maintain this list:
-ask for another diagnostic with a `REQUEST TO HUMANS:` line in a post-mortem. Sealed reports
-contain none. Asked for and declined: the yearly mean RVs or any fit of the slow drift, how
-the hidden planets changed an algorithm's inputs or metrics, and the distortion in cm/s.
+Every development-data report also has a section **Residual diagnostics**, computed by the
+harness from the un-injected run: the shape of the residual distribution; correlations of
+the corrected RVs with observing conditions (barycentric correction, solar zenith angle and
+airmass, hour angle, water vapour) and with activity indicators (FWHM, bisector, Ca II H&K,
+H-alpha, the blue-minus-red RV difference); the RMS and the same correlations, and the one
+with the S/N, after each calendar year's mean is subtracted; the structure function, from
+pairs on the same day upwards, day by day up to 8 days; for pairs 0.5 to 5 days apart, the
+correlation of the change in RV with the changes of the indicators and the hour angle; the
+dependence of the RVs and the indicators on airmass within a day; the correlation with the
+corrected RVs of the best algorithm of each other family and of the baselines; mean and RMS
+per season; RMS per year next to the yearly means of Ca II H&K and FWHM. The RVs' statistics
+are shown next to those of the pipeline RVs. Use them to find what structure is left in the
+residuals. The human scientists maintain this list: ask for another diagnostic with a
+`REQUEST TO HUMANS:` line in a post-mortem. Sealed reports contain none. Asked for and
+declined, because they would help to suppress signals instead of explaining them: the yearly
+mean RVs or any fit of the slow drift; the periods and amplitudes left in the corrected RVs,
+in whatever form; the S/N over the years; how the hidden planets changed an algorithm's
+inputs or metrics; and the distortion in cm/s.
 
 Stages: `screen` (development data, 1 injection) -> `full` (development
 data, 2 injections; its un-injected run is the screen one when the code is unchanged) ->

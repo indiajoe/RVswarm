@@ -29,8 +29,14 @@ Facts below were measured on real files; treat them as reliable.
     single-frame means (about 0.245 m/s and S/N 510), not values for the combined spectrum.
   - `EXPTIME` is the single-frame exposure time (55 s), not the total.
   - The `AIRMASS` scalar is the pointing of the idle night-time telescope and says nothing
-    about the Sun. Use `ZENITH` (solar zenith angle, degrees) instead.
-  - Whether the activity-index table is the mean of the combined frames has not been verified.
+    about the Sun. Use `ZENITH` (solar zenith angle, degrees) instead. `ZENITH` is the mean over the
+    combined frames, so it belongs to the middle of the whole exposure. That is about 18 minutes
+    after `time`: `time` is the first frame's BJD_TDB, which for the Sun lies about 7 minutes before
+    the clock time at the telescope (`OBSJD`, UTC, the start of the first frame), because the light
+    needs 8 minutes from the Sun. For hour angles and zenith angles use `OBSJD` plus half the
+    length of the whole exposure (about 11 minutes for 16 frames), not `time`.
+  - The activity-index table is the mean over the combined frames too: its errors are the
+    single-frame errors divided by sqrt(`NCOMBINE`) (checked on the frames of 2025-10-25).
 * **The flux is already telluric-corrected** (divided by the DRP telluric model), and no
   telluric model arrays are provided. In saturated telluric cores (for example the O2 A
   band near 7600-7630 A) the division leaves wild values: mask such regions yourself.
@@ -152,8 +158,46 @@ Consequences:
   weighted SUM of the order CCFs (a refit reproduces it to 2 mm/s). It is not the weighted mean
   of `order_rv`. The weights change by a few per cent from epoch to epoch, so that each order's
   share of the sum stays the same (to about 0.1 %) when the colour of the light changes.
+* The drift correction and the zero points are the same for all `order_rv` and for `rv_pipeline`.
+  So neither can make their differences change with time; what does is the Sun, the atmosphere
+  or the instrument acting differently on different wavelengths.
 * `FITMODV0`, `FITMODV2` and `FITMODV3` are the offset (counts), the standard deviation (km/s) and
   the amplitude (counts, negative) of that fit. The depth of the CCF is -`FITMODV3`/`FITMODV0`.
+
+## Changes of the wavelength calibration
+
+The headers document two changes of the calibration that moved the zero points of many orders:
+their `order_rv`, CCFs and wavelengths do not continue across them. `rv_pipeline` steps as well,
+because it is the weighted mean of the orders.
+
+| | change 1 | change 2 |
+|---|---|---|
+| lies between the spectra of | 2022-06-09 and 2022-11-06 | 2024-06-18 and 2025-02-06 |
+| boundary to use in code (BJD) | 2459806.5 | 2460584.5 |
+| headers | new master wavelength solution: `MDSPFILE` neidMaster_HR_Wavelength20210218_v003 -> 20221214_v001; ThAr solutions with 10 instead of 7 terms | new fibre of the laser comb: `LFCPCFSN` VIS0004 -> ESO002_20240823; new drift reference: `DRIFTREF` ...20201216_v002 -> ...20240902_v001; wavelength solutions of 18 orders based on the comb instead of the ThAr lamp |
+| orders that moved (0-based index) | those calibrated with the ThAr lamp, 11-57 (below 5330 A) | 40-57 (4609-5284 A), the ones switched to the comb |
+| size, for orientation | -30 to +26 m/s per order; `rv_pipeline` about -1 m/s | -6 to +24 m/s per order; `rv_pipeline` about +3 m/s |
+
+* The orders from index 58 (5330 A) on are calibrated with the laser comb throughout and did not
+  move against each other (median change 0.1 m/s at most), so they can serve as the reference.
+* The sizes are differences between orders, in which a planet cancels, measured on the development
+  data. Measure them in the same way in your code; do not copy these rounded numbers.
+* Both boundaries lie in gaps of the data. They are the only dates an algorithm may contain.
+* You decide whether to correct for the changes: with a fixed offset (`ALGORITHM_INTERFACE.md`,
+  section 5, says how), by using only orders that did not move, or not at all. Line shapes and
+  indicators measured in the moved orders can step as well.
+* Other changes in the headers left no step: a new comb fibre in April 2022 and in autumn 2025,
+  and new ThAr lamps (at most 5 m/s in five orders in August 2021).
+
+**Two more effects are real, but the headers do not document them.** So no fixed offset may be
+applied for them. You may give the orders less weight or leave them out, by a criterion that your
+code measures itself in the differences between orders, without any date in the code:
+
+* Since change 2 the orders 40-57 are unstable from day to day: 8 % of their daily values are off by
+  more than 5 m/s (before: 0.1 %), some by up to 20 m/s. The worst is index 40 (4609 A), on a third
+  of the days. These orders carry about 41 % of the weight of `rv_pipeline`.
+* On 2025-12-15 all orders calibrated with the ThAr lamp below 4600 A (index 11-39) were too high by
+  3 to 28 m/s, most in the far blue. On 2025-12-20 those below 4100 A still were. The data end there.
 
 ## Activity indices available via `ds.activity(name)`
 

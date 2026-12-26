@@ -107,26 +107,37 @@ a result directory (`workspace/results/<id>/<stage>_NN/`).
 
 ### 3.1 Python environments
 
-Two environments, which can be the same one if the orchestrator runs on the cluster:
-
 ```bash
-# Orchestrator host (already done in this container: /workspace/rvswarm/.venv)
+# The orchestrator (already done in the development container: /workspace/rvswarm/.venv)
 python3 -m venv .venv && .venv/bin/pip install -r requirements-orchestrator.txt
 
-# Cluster environment used by evaluation jobs: everything algorithms may import
-conda create -n rvswarm python=3.11 && conda activate rvswarm
-pip install -r requirements-cluster.txt        # install the torch build for your CUDA
+# The algorithms: everything they may import, for the evaluation jobs and for the self-tests
+conda create --prefix ../pyENV4RVSWARM python && conda activate ../pyENV4RVSWARM
+python -m pip install -r requirements-cluster.txt        # install the torch build for your CUDA
 ```
 
-The implementers' toy self-test runs on the orchestrator host, so algorithms that
-import `torch`, `sklearn`, ... need those packages there too. The simplest setup is
-one shared environment from `requirements-cluster.txt` plus `anthropic`.
+**One environment for the algorithms, in one place.** Since 2026-12-26 it lies next to the
+repository: `~/work/containers/WorkingDirectory/pyENV4RVSWARM` on Roar is
+`/workspace/pyENV4RVSWARM` in the development container. The SLURM jobs use it
+(`RVSWARM_PYTHON`), and so do the implementers' self-tests and the tests of the code library
+(`RVSWARM_ALGORITHM_PYTHON`; both are set in `config/cluster.env`). So the code is tested with the
+versions it is evaluated with. Before that, it was tested here with Python 3.11 and evaluated with
+Python 3.14. The orchestrator keeps its own environment, `.venv`, with the API client.
+
+* **Change its packages only while the swarm is paused and nothing is being evaluated.** Results
+  from before and after a change are otherwise not comparable. Run `bin/check_cluster.sh` afterwards.
+* In the development container use `/workspace/pyENV4RVSWARM/bin/python -m pip`, not its `pip`: the
+  environment's scripts name the path on Roar in their first line, which does not exist there.
+* After changing a path in `config/cluster.env`, restart the loop and `bin/watch_evals.sh`: both keep
+  the settings they were started with and pass them on, the watcher also to the jobs it submits.
+* The container allows about 2 GB of memory for all processes together, so self-tests can only
+  train small models.
 
 ### 3.2 `config/cluster.env` and `config/local.env`
 
 `config/cluster.env` holds what every swarm shares. It is pre-filled for Penn State Roar,
 following the job scripts used there: the conda environment
-`/storage/home/jpn23/work/pyENV4RVSWARM`, account `sqm107_b`, partition `sla-prio`,
+`/storage/home/jpn23/work/containers/WorkingDirectory/pyENV4RVSWARM`, account `sqm107_b`, partition `sla-prio`,
 `--get-user-env --open-mode=append` on every job, and the container image
 `/storage/work/jpn23/rvswarm_images/gcc_13.5.0-bookworm.sif` (section 10.3). The
 environment and the image are used only where they exist, so the same file works in the
@@ -976,6 +987,18 @@ last evaluation is in.
 
 (Do not move the results by hand: the registry would keep the old numbers.)
 
+**Withdrawing an algorithm.** For one that breaks a rule, between two cycles:
+
+```bash
+bin/swarm.sh withdraw ALG --reason "fits a trend in time"
+```
+
+Its results move to `state/archive/withdrawn/ALG/` and it leaves the ranking. Its code and
+specification stay, and its proposer reads the reason in its own history. Used so far for
+`c007_P23` (2026-12-24) and `c004_P05` (2026-12-26), which subtract functions of time (section 10).
+`c007_P23b` is the code of `c007_P23` without its trend, `c007_P23c` uses the trend only to
+estimate the gains.
+
 ### 6.4 The first cycle is different
 
 In a full cycle 24 proposers each write one proposal, three skeptics review each for up
@@ -1215,7 +1238,15 @@ turns such code into reviewed, tested building blocks that later implementations
   run after. A version is continued at most `codelib.continue_attempts` (1) times; after
   that the next run starts afresh, from all the implementations not yet in a release. To
   continue one without waiting for the end of the next cycle: `bin/swarm.sh run --only
-  toolsmith`.
+  toolsmith`. A version that was never reviewed because an error broke its run off is
+  continued in the same way, but starts with the checks and reviews. Of several versions
+  set aside since the last release the earliest is continued.
+* **Length of a session.** The toolsmith reads much code, and an agent's conversation must
+  fit into the model's context window (`api.context_tokens`, 1,000,000). In cycles 8 and 9 it
+  did not: the request was refused after 37 turns, and nothing was released. Since then every
+  tool-using agent is asked to read less when 70 % of the window is used and to finish at
+  85 %; from there on long tool results are cut to 8,000 characters. At 95 % the session
+  ends, and the work goes on with the files as they are.
 * **Releases.** A release `codelib/releases/vNNN/` holds the modules, tests, `CHANGES.md`,
   the reviews and `MANIFEST.json` with the SHA-256 of every file. It is never changed: the
   orchestrator checks it against the manifest every time it copies from it. `CATALOG.md`
@@ -1326,13 +1357,25 @@ people and never paste its numbers into the swarm.
   may help.
 * **Give the agents more statistics of their residuals.** Every development-data report
   has a section "Residual diagnostics": tables computed by the harness from the
-  un-injected run that show the structure of the corrected RVs without the RVs
-  themselves. Built in: distribution shape (skewness, kurtosis, outliers,
-  autocorrelation); correlation with the barycentric correction, solar zenith angle and
-  airmass, hour angle, water vapour, FWHM, bisector, Ca II H&K and H-alpha; the structure
-  function and remaining periodicities; mean and RMS per season and per year. Each
-  statistic is shown next to the same one for the pipeline RVs. Each diagnostic is one
-  small Python file in `harness/residual_diagnostics/`. To add one, copy `_template.py`
+  un-injected run that show the structure of the corrected RVs without the RVs themselves.
+  Built in: distribution shape (skewness, kurtosis, outliers, autocorrelation);
+  correlation with the barycentric correction, solar zenith angle and airmass, hour angle,
+  water vapour, FWHM, bisector, Ca II H&K, H-alpha and the blue-minus-red RV difference;
+  the RMS and these correlations, and the one with the S/N, after each calendar year's
+  mean is subtracted; the structure function, from pairs on the same day upwards, day by
+  day up to 8 days; the correlation of RV changes with changes of the indicators for pairs
+  0.5 to 5 days apart; the dependence on airmass within a day; the correlation with the
+  best algorithm of each other family and the baselines (`evaluate.best_others`, from
+  their stored runs without planets); mean and RMS per season; RMS per year next to the
+  yearly means of Ca II H&K and FWHM. Each statistic is shown next to the same one for the
+  pipeline RVs. **Not shown, by decision of 2026-12-23 to 26, because it would help an
+  algorithm to suppress signals instead of explaining them:** the yearly mean RVs and any
+  fit of the slow drift; the periods and amplitudes left in the corrected RVs; the S/N
+  over the years; how the hidden planets changed inputs or metrics; the distortion in
+  cm/s. The tables of remaining periods were also cut from the older reports on
+  2026-12-26; the originals are in `state/archive/before_2026-12-26/`. Each diagnostic is
+  one small Python file in `harness/residual_diagnostics/`. To add one, copy
+  `_template.py`
   there to a new name, fill in `TITLE`, `ABOUT` and `compute(ep)`, and run
   `bin/py.sh -m harness.residual_diagnostics check`: it runs every diagnostic on the
   synthetic Sun and prints the section exactly as the agents will see it, or the error.
@@ -1442,6 +1485,29 @@ protections, roughly in order of importance:
    (checked). `canary_crossrun` checks the container on the cluster.
 3. **Five contiguous period bands, 2-400 days, random periods and phases.** A filter
    in time or frequency cannot avoid them.
+
+   Signals slower than 400 days are not tested. So, since 2026-12-24, **no algorithm may
+   subtract a function of time from the RVs** (rule in
+   `workspace/docs/ALGORITHM_INTERFACE.md`, section 5, with what stays allowed):
+   detrending removes real long-period planets. The skeptics and the code reviewer check
+   it; nothing automatic does. The occasion was `c007_P23` (best sealed result, 1.28),
+   which subtracts a cubic trend and whose specification gives up signals longer than
+   about 600 days.
+
+   The only exception, since 2026-12-26: a fixed offset at the two calibration changes that
+   the headers document (summer 2022 and winter 2024/25; `workspace/docs/DATA_DESCRIPTION.md`),
+   its size measured in differences between orders, not fitted to the RVs. The report on
+   these changes, for humans, is in `../reports/2026-12-26_order_jumps/`.
+
+   Measured afterwards on the development spectra, it does keep them: signals of 800,
+   1500 and 3000 days and a straight line came through completely, because it estimates
+   its coefficients outside a protected band that covers such signals in this sampling.
+   Its lower RMS comes from better gains of the indicators, not from the trend. The
+   other 42 results that pass the gate were checked on the same day: only `c004_P05`
+   (2.07 m/s, withdrawn since) subtracts a trend and steps; nine more can fit such terms, but none is
+   left in their results. Algorithms without any function of time can also lose slow
+   signals, because the indicators change slowly too: a plain fit of Ca II H&K, FWHM and
+   bisector keeps 68 to 83 % of a 1500-day signal, `c002_P09` 35 to 66 %.
 4. **Fixed binning and weights.** Daily bins and pipeline photon weights; the
    algorithm's own error bars are never used. At most 5 % of outputs may be missing.
 5. **Sealed data.** 30 % of the days, in random blocks of 60 days (about two solar
@@ -1631,10 +1697,11 @@ queries its value erodes; and the ten-centimetre criterion is evaluated on the S
   steps before it are not. A cut-off first version or repair is redone by an implementer
   who is told that files from the stopped attempt are already there.
 * The ledger is a local estimate. The Console usage page is authoritative.
-* Single-shot phases (propose, critique, revise, moderate, post-mortem, classify,
-  seminar) go through the Message Batches API at half price when
-  `api.use_batches: true`. Batches usually finish within an hour but may take up to a
-  day; set it to `false` for faster, full-price cycles.
+* Single-shot phases (propose, critique, revise, moderate, post-mortem, seminar) go
+  through the Message Batches API at half price when `api.use_batches: true`. Batches
+  usually finish within an hour but may take up to a day; set it to `false` for faster,
+  full-price cycles. The classification is sent directly (`api.live_roles`) since
+  2026-12-25: its batches had taken 2 and 5 hours in cycles 8 and 9, to save about 1 USD.
 * With `api.batch_reviews: true` as well, the reviews of each implementation (code reviewer
   and numerical analyst together, then the performance engineer) and of the code library
   go through it too, each round as its own small batch: about 5 USD less per
@@ -1825,7 +1892,7 @@ What to do with these numbers:
 | `STOPPED: usd_per_cycle reached` | raise the limit in the file the message names (the last one in use: the overlay in `$RVSWARM_SWARM_OVERLAY`, else `config/local_swarm.yaml` if there is one, else `config/swarm.yaml`), re-run; the cycle resumes |
 | a self-test, the orchestrator or the watcher is killed (`Killed`, exit 137, signal 9) | the node's memory limit for your account. Lower `api.max_concurrency` in `config/local_swarm.yaml` (section 4.0) |
 | `STOPPED: the API rejected the credentials` | key missing/expired or account limit reached; fix and re-run |
-| a phase hangs for hours | a batch is still processing; `state/batches/` holds its id. Kill and re-run any time, or set `use_batches: false` |
+| a phase hangs for hours | a batch is still processing; `state/batches/` holds its id. Kill and re-run any time, set `use_batches: false`, or add only this kind of call to `api.live_roles` |
 | literature phase fails with a 400 | web tools not enabled for the organisation; the code falls back to memory-only cards. Or set `literature.web: false` |
 | ticket stuck in `state/eval_submitted/` | the SLURM job died without reporting. After job time + 3 days it is closed automatically as `job_lost`; to retry sooner, move the file back to `state/eval_queue/` |
 | result `status: audit_failed` | the report lists the offending lines; the proposer sees it in the post-mortem phase |
@@ -1848,6 +1915,8 @@ What to do with these numbers:
 | want to start over | `bin/swarm.sh archive NAME --reset` keeps everything in `trials/NAME/`, then empties the swarm and runs `init` (section 6.0) |
 | `code library release vNNN differs from its MANIFEST.json` | a file of a release was edited. Releases must never change (algorithms pinned to them would silently differ): put the file back (the manifest's hashes say which). Library changes go through the toolsmith |
 | log says `toolsmith: no release: the changes did not pass review` | nothing to do: the reviews are in `workspace/codelib/attempts/cNNN/REVIEW.md`. The next library run continues that version from its review, or starts afresh if it was rejected or already continued (section 7.1). `bin/swarm.sh run --only toolsmith` runs it now instead of at the end of the next cycle |
+| log says `toolsmith: no release: orchestrator error ...` | the run broke off; its files are in `workspace/codelib/attempts/cNNN/`. The next library run checks and reviews them first (section 7.1) |
+| log says `session ended after N turns: its conversation has reached ...` | nothing to do: an agent's conversation was nearly full (`api.context_tokens`), and the work goes on with the files it wrote. If it happens often to the toolsmith, lower `codelib.max_algorithms` |
 | the toolsmith costs more than it saves | set `codelib.enabled: false`; algorithms already pinned keep their copies, new ones are implemented without the library |
 | `Configuration problem; nothing was run:` | each line names a file and a setting: a key in `config/local_swarm.yaml` or the overlay in `$RVSWARM_SWARM_OVERLAY` that `config/swarm.yaml` does not have (usually misspelt; the message suggests the nearest one), a value of the wrong kind, a key written twice, or a role, model tier or price that does not fit. Fix the file and run again |
 

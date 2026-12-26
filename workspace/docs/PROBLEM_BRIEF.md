@@ -40,6 +40,12 @@ families of ideas.
 2. **Planets must survive.** Every evaluation injects hidden low-amplitude planets
    at the spectrum level before the algorithm sees the data and measures how much of
    each survives. Reducing scatter by absorbing signal is worthless and is caught.
+   **This holds for slow signals too.** Real stars have planets with periods of years. The
+   hidden planets have periods up to 400 days, so the test cannot see whether a slower signal
+   survives. Therefore **no algorithm may detrend the RVs, that is, subtract a function of time from
+   them**: no trend, polynomial, spline, smoother, offset or step. The only exception is a fixed
+   offset at two instrument changes that the headers document (`ALGORITHM_INTERFACE.md`,
+   section 5).
 3. **The evaluation is not negotiable.** It is run by a fixed script on a cluster.
    Agents may request extra *diagnostics* but never changes to scoring, data
    selection or promotion.
