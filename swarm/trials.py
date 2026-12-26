@@ -1,5 +1,6 @@
 """Keep a finished trial (or any other stage of this swarm) and, if asked, start again at cycle 1.
-Below that, `reevaluate`: evaluate every algorithm again after a change of the harness or the data.
+Below that, `reevaluate`: evaluate every algorithm again after a change of the harness or the data; and
+`withdraw`: take the results of an algorithm that breaks a rule out of the ranking.
 
     bin/swarm.sh archive NAME [--reset [--keep-literature]]
 
@@ -294,3 +295,33 @@ def _reevaluate(dest: Path) -> None:
         promote.enqueue(pid, "screen")
     print(f"The results of {len(algs)} algorithms are in {dest.relative_to(ROOT)}/. All {len(algs)} are queued at screen; "
           "the promotion rules queue the later stages. bin/watch_evals.sh or bin/submit_eval.sh submits them.")
+
+
+def withdraw(pid: str, reason: str) -> None:
+    """bin/swarm.sh withdraw ALG --reason "...": an algorithm that breaks a rule leaves the ranking.
+
+    Its results move to state/archive/withdrawn/ALG/, out of the agents' reach, together with its registry entry.
+    In the registry it loses its results and gets the status "withdrawn: REASON", which its proposer sees in its own
+    history. Code and specification stay. Only between two cycles: during one, the orchestrator would write its own
+    copy of the registry over the change."""
+    if not (reason or "").strip():
+        raise SystemExit('withdraw needs a reason: bin/swarm.sh withdraw ALG --reason "..."')
+    if load_state()["done"]:
+        raise SystemExit("A cycle is under way: withdraw the algorithm when it has finished.")
+    reg = registry.load()
+    p = reg["proposals"].get(pid)
+    if not p or not p.get("results"):
+        raise SystemExit(f"{pid} has no results in this swarm's registry.")
+    if any(t.startswith(f"{pid}/") for t in pending_tickets()):
+        raise SystemExit(f"An evaluation of {pid} is queued or running: let it finish first.")
+    dest = STATE / "archive" / "withdrawn" / pid
+    if dest.exists():
+        raise SystemExit(f"{dest} already exists")
+    dest.mkdir(parents=True)
+    (dest / "registry_entry.json").write_text(json.dumps(p, indent=1))
+    if (WORKSPACE / "results" / pid).is_dir():
+        (WORKSPACE / "results" / pid).rename(dest / "results")
+    stages = ", ".join(p.pop("results"))
+    p["status"] = f"withdrawn: {reason.strip()}"
+    registry.save(reg)
+    print(f"{pid} is out of the ranking; its results ({stages}) are in {dest.relative_to(ROOT)}/.")

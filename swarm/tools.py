@@ -175,6 +175,12 @@ def toy_fingerprint(alg_dir: Path) -> list[float] | None:
     return [float(m.get(k) or 0.0) for k in ("rms_null_daily", "min_transfer", "max_transfer")]
 
 
+def algorithm_python() -> str:
+    """The Python that tests algorithms and library modules here: the environment that the evaluations on the
+    cluster use (RVSWARM_ALGORITHM_PYTHON, set by config/cluster.env), or the orchestrator's own without one."""
+    return os.environ.get("RVSWARM_ALGORITHM_PYTHON") or sys.executable
+
+
 def run_toy(alg_dir: Path, timeout_s: int = 2400) -> tuple[str, bool]:
     """Audit + toy evaluation in a subprocess. -> (report text, ran without error)."""
     out_root = ROOT / "state" / "toy_runs" / alg_dir.name
@@ -184,7 +190,7 @@ def run_toy(alg_dir: Path, timeout_s: int = 2400) -> tuple[str, bool]:
     env = dict(os.environ, PYTHONPATH=str(ROOT), RVSWARM_ROOT=str(ROOT), RVSWARM_WORKDIR=str(work))
     env.pop("ANTHROPIC_API_KEY", None)
     try:
-        pr = subprocess.run([sys.executable, "-m", "harness.evaluate", "--alg-dir", str(alg_dir),
+        pr = subprocess.run([algorithm_python(), "-m", "harness.evaluate", "--alg-dir", str(alg_dir),
                              "--stage", "toy", "--out-root", str(out_root)], cwd=str(ROOT), env=env,
                             capture_output=True, text=True, timeout=timeout_s)
     except subprocess.TimeoutExpired:

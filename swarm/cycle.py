@@ -105,10 +105,17 @@ def front_matter(text: str) -> tuple[dict, str]:
     m = re.match(r"\s*(?:```\w*\s*)?---\s*\n(.*?)\n---\s*\n(.*)", text, re.S)
     if not m:
         return {}, text
-    try:
-        fm = yaml.safe_load(m.group(1)) or {}
-    except yaml.YAMLError:
-        fm = {}
+    # A colon inside a title ("Panel model: blind regime breaks") is no valid YAML and would cost the whole header:
+    # then read it again with such values in quotes.
+    quoted = re.sub(r"^(\w+): +([^\s\[{\"'|>&*].*:(?: .*)?)$",
+                    lambda q: f"{q[1]}: {json.dumps(q[2].strip(), ensure_ascii=False)}", m.group(1), flags=re.M)
+    fm = {}
+    for head in (m.group(1), quoted):
+        try:
+            fm = yaml.safe_load(head) or {}
+            break
+        except yaml.YAMLError:
+            continue
     return (fm if isinstance(fm, dict) else {}), m.group(2)
 
 
@@ -1265,28 +1272,35 @@ class Cycle:
         return "\n".join(L)
 
     def _attempt_to_continue(self, state: dict, lc: dict) -> dict | None:
-        """The version of the library that the last library run set aside, if this run should continue it
-        instead of starting afresh: its reviewers asked for changes (`fix`; not a rejection, not an error),
-        no release came out since, and it has been continued fewer than `codelib.continue_attempts` times.
-        -> {attempt, cycle, count, algorithms, review} or None."""
+        """The version of the library that an earlier run set aside, if this run should continue it instead of
+        starting afresh: its reviewers asked for changes (`fix`, not a rejection), or an error broke that run off
+        (`broken_off`), so that it was never reviewed; no release came out since, and it has been continued fewer
+        than `codelib.continue_attempts` times. Of several, the earliest: once it is released, the implementations
+        of the later ones are harvested afresh on top of it.
+        -> {attempt, cycle, count, algorithms, review, broken_off} or None."""
         runs, limit = state.get("log") or [], int(lc["continue_attempts"])
-        if not runs or limit <= 0:
+        if limit <= 0:
             return None
-        last = runs[-1]
-        att, verdict = last.get("attempt"), last.get("verdict")
-        if att is None:              # a run logged before 2026-12-03 left only its outcome line
-            m = re.search(r"did not pass review \((\w+), round \d+\); kept in (\S+)$", last.get("outcome", ""))
-            att, verdict = (m.group(2), m.group(1)) if m else (None, None)
-        count = int(last.get("continuations", 0))
-        if (att is None or verdict != "fix" or count >= limit or last.get("base", codelib.latest()) != codelib.latest()
-                or not (WORKSPACE / att / "REVIEW.md").is_file()):
-            return None
-        algs = last.get("algorithms")
-        if algs is None:             # as that run chose them: what had passed review by its cycle
-            algs = [x for x in self._lib_eligible() if x not in set(state["considered"])
-                    and (self.reg["proposals"][x].get("cycle") or 0) <= last["cycle"]][-int(lc["max_algorithms"]):]
-        return {"attempt": att, "cycle": last["cycle"], "count": count + 1, "algorithms": algs,
-                "review": read(WORKSPACE / att / "REVIEW.md", 60000)}
+        released = [i for i, r in enumerate(runs) if r.get("outcome", "").startswith("released")]
+        continued = {r.get("continued") for r in runs}
+        for run in runs[released[-1] + 1 if released else 0:]:
+            att, verdict = run.get("attempt"), run.get("verdict")
+            if att is None:          # a run logged before 2026-12-03 left only its outcome line
+                m = re.search(r"did not pass review \((\w+), round \d+\); kept in (\S+)$", run.get("outcome", ""))
+                att, verdict = (m.group(2), m.group(1)) if m else (None, None)
+            count = int(run.get("continuations", 0))
+            broken = verdict is None and "orchestrator error" in run.get("outcome", "")
+            if (att is None or att in continued or not (verdict == "fix" or broken) or count >= limit
+                    or run.get("base", codelib.latest()) != codelib.latest()
+                    or not (WORKSPACE / att / "REVIEW.md").is_file()):
+                continue
+            algs = run.get("algorithms")
+            if algs is None:         # as that run chose them: what had passed review by its cycle
+                algs = [x for x in self._lib_eligible() if x not in set(state["considered"])
+                        and (self.reg["proposals"][x].get("cycle") or 0) <= run["cycle"]][-int(lc["max_algorithms"]):]
+            return {"attempt": att, "cycle": run["cycle"], "count": count + 1, "algorithms": algs, "broken_off": broken,
+                    "review": read(WORKSPACE / att / "REVIEW.md", 60000)}
+        return None
 
     def toolsmith(self) -> None:
         """The next release of the code library, built from the implementations that passed review since
@@ -1319,13 +1333,16 @@ class Cycle:
 
         att = self._attempt_to_continue(state, lc) if prog is None else None
         if att:
-            prog = {"cycle": self.n, "stage": "fixing", "round": 0, "new": att["algorithms"], "base": codelib.latest(),
+            # never reviewed: the checks and the reviews come first; else a repair round against its last review
+            prog = {"cycle": self.n, "stage": "written" if att["broken_off"] else "fixing", "round": 0,
+                    "new": att["algorithms"], "base": codelib.latest(),
                     "continues": {k: att[k] for k in ("attempt", "cycle", "count", "review")}}
             codelib.prepare_dev(prog["base"], attempt=WORKSPACE / att["attempt"])
             save()
             newer = [x for x in self._lib_eligible() if x not in set(state["considered"]) | set(prog["new"])]
-            log(f"toolsmith: continuing the version set aside in cycle {att['cycle']} ({att['attempt']}), from its "
-                "last review" + (f"; {len(newer)} newer implementation(s) wait for the next run" if newer else ""))
+            how = "which an error broke off, with its checks and reviews" if att["broken_off"] else "from its last review"
+            log(f"toolsmith: continuing the version set aside in cycle {att['cycle']} ({att['attempt']}), {how}"
+                + (f"; {len(newer)} newer implementation(s) wait for the next run" if newer else ""))
         elif prog is None:
             new = [x for x in self._lib_eligible() if x not in set(state["considered"])]
             new = new[-int(lc.get("max_algorithms", 16)):]
@@ -1357,7 +1374,7 @@ class Cycle:
             while True:
                 rnd = prog["round"]
                 if prog["stage"] == "fixing":
-                    if att and rnd == 0:                 # a set-aside version: its last review, as written
+                    if att and prog.get("verdict") is None:      # a set-aside version: its last review, as written
                         user = prompts.toolsmith_attempt_prompt(att["review"], att["cycle"], fix_resumed)
                     else:
                         user = prompts.toolsmith_fix_prompt(prog["verdict"], fix_resumed)
@@ -1464,6 +1481,7 @@ class Cycle:
         log(f"crosspollinate: {len(briefs)} brief(s)")
 
     def digest(self) -> None:
+        self.sync_results()                                  # first: the digest reports every result that is in
         dest = WORKSPACE / "digests" / f"c{self.n:03d}_DIGEST.md"
         spent = self.llm.ledger.spent(self.n)
         stats = registry.family_stats(self.reg)
@@ -1500,7 +1518,6 @@ class Cycle:
             text = "```\n" + facts + "\n```"
         dest.parent.mkdir(exist_ok=True)
         dest.write_text(f"# Digest, cycle {self.n}\n\n{text}\n")
-        self.sync_results()
         log(f"digest: {dest.relative_to(ROOT)}")
 
     def submit(self) -> None:
@@ -1796,10 +1813,12 @@ def costs(ledger: str | Path | None = None) -> None:
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("cmd", choices=["init", "run", "loop", "status", "costs", "timing", "move", "import", "archive",
-                                    "reevaluate", "codelib"])
+                                    "reevaluate", "withdraw", "codelib"])
     ap.add_argument("target", nargs="?", help="import: the bundle directory written by `move`; "
                                               "archive: a name for the copy in trials/; "
-                                              "reevaluate: a name for the old results in state/archive/")
+                                              "reevaluate: a name for the old results in state/archive/; "
+                                              "withdraw: the algorithm")
+    ap.add_argument("--reason", help="withdraw: which rule the algorithm breaks; its proposer reads this")
     ap.add_argument("--only", choices=PHASES)
     ap.add_argument("--slow-minutes", type=float, help="timing: split proposers and families at this many minutes per run")
     ap.add_argument("--to", help="move: the destination swarm directory")
@@ -1840,6 +1859,9 @@ def main(argv=None) -> None:
     if a.cmd == "reevaluate":
         from . import trials
         return trials.reevaluate(a.target)
+    if a.cmd == "withdraw":
+        from . import trials
+        return trials.withdraw(a.target or "", a.reason or "")
     if a.cmd in ("timing", "move", "import"):
         from . import transfer
         if a.cmd == "timing":

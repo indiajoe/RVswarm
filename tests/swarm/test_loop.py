@@ -355,6 +355,34 @@ C.refresh_results("c001_P01", reg["proposals"]["c001_P01"])
 check("the registry takes in the new number and has no trace of a stage that is not reached again",
       {s: r["effective_rms"] for s, r in reg["proposals"]["c001_P01"]["results"].items()} == {"screen": 2.6},
       reg["proposals"]["c001_P01"].get("results"))
+R.save(reg)
+(C.STATE / "eval_queue" / "c001_P01__screen.json").unlink()
+
+
+def withdrawn(pid, reason):
+    out = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(out):
+            TR.withdraw(pid, reason)
+    except SystemExit as e:
+        return "refused: " + str(e)
+    return out.getvalue()
+
+
+check("withdraw needs a reason and an algorithm with results", "refused" in withdrawn("c001_P01", " ")
+      and "refused" in withdrawn("c001_P03", "x") and "results" in R.load()["proposals"]["c001_P01"])
+C.save_state({"cycle": 2, "done": ["sync_results"], "seminar_topics": [], "last_finished": 1.0})
+check("withdraw is refused while a cycle is under way", "under way" in withdrawn("c001_P01", "x"))
+C.save_state({"cycle": 2, "done": [], "seminar_topics": [], "last_finished": 1.0})
+said = withdrawn("c001_P01", "fits a trend in time")
+gone = R.load()["proposals"]["c001_P01"]
+keep = C.STATE / "archive" / "withdrawn" / "c001_P01"
+check("a withdrawn algorithm has no results in the registry or the workspace; both are kept in state/archive",
+      "out of the ranking" in said and "results" not in gone and gone["status"] == "withdrawn: fits a trend in time"
+      and not (WS / "results" / "c001_P01").exists() and (keep / "results" / "screen_01" / "metrics.json").exists()
+      and json.loads((keep / "registry_entry.json").read_text())["results"]["screen"]["effective_rms"] == 2.6, (said, gone))
+C.refresh_results("c001_P01", gone)
+check("and the next look at the results does not bring it back", "results" not in gone and gone["status"].startswith("withdrawn"))
 check("a name in use is refused", "already exists" in refused() or "evaluation(s)" in refused(), refused())
 C.PAUSE_FILE.unlink()
 

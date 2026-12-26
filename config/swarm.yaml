@@ -51,11 +51,15 @@ api:
   batch_reviews: true        # with use_batches: the reviews of each implementation (code reviewer, numerical
                              # analyst, performance engineer) and of the code library go through it too. Saves
                              # about 5 USD per implementation; adds the batch's wait (usually minutes) per round
+  live_roles: [classify]     # never batched: a batch usually takes minutes, but the 24 classifications of cycles 8
+                             # and 9 waited 2 and 5 hours for theirs, to save about 1 USD
   batch_poll_seconds: 60
   batch_max_wait_hours: 26
   max_concurrency: 6         # parallel live requests / parallel implementer agents
   agent_cache_ttl: 1h        # prompt-cache lifetime for tool-using agents (implementers, librarian):
                              # 1h or 5m. The trial lost 54 USD to 5-minute expiries during test runs.
+  context_tokens: 1000000    # context window of the models. A tool-using agent is asked to read less at 70 % of it
+                             # and to finish at 85 %; at 95 % its session ends and the work goes on with its files
   refusal_fallbacks: true    # server-side fallback model if a request is declined
   max_retries: 6
 
@@ -183,7 +187,8 @@ codelib:
   max_turns: 60              # tool turns of the toolsmith; each repair round gets half
   fix_rounds: 2              # review -> repair rounds before the attempt is set aside
   continue_attempts: 1       # the next run continues a set-aside attempt (reviewers said `fix`, not `reject`)
-                             # from its last review, at most this many times in a row; 0: always start afresh
+                             # from its last review, or one that an error broke off with its first review, at most
+                             # this many times in a row; 0: always start afresh
   test_timeout_s: 600        # the library's tests run on the orchestrator host and must take seconds
 
 # Published methods reproduced as reference points in the first cycle (in addition

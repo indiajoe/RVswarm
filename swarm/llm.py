@@ -120,6 +120,19 @@ class Ledger:
                 raise BudgetExceeded(f"{lim} reached: spent ${s[key]:.2f} of ${self.budget[lim]}")
 
 
+# A tool loop whose conversation outgrows the model's context window is refused, and its session is lost (the
+# toolsmith of cycle 8, 2026-12-24, after 37 turns). Shares of `api.context_tokens` at which LLM.agent asks the model
+# to read less; asks it to finish, and cuts the results of its tools to CONTEXT_CUT characters; ends the session.
+CONTEXT_WARN, CONTEXT_FULL, CONTEXT_END = 0.70, 0.85, 0.95
+CONTEXT_CUT = 8000
+
+
+def _conversation_tokens(msg) -> int:
+    """Size of the conversation up to and including this reply."""
+    return sum(int(getattr(msg.usage, k, 0) or 0) for k in ("input_tokens", "cache_read_input_tokens",
+                                                            "cache_creation_input_tokens", "output_tokens"))
+
+
 def _text(msg) -> str:
     return "".join(b.text for b in msg.content if getattr(b, "type", "") == "text").strip()
 
@@ -230,7 +243,8 @@ class LLM:
         reqs = {k: {"role": role, "system": system, "user": u, "schema": schema, "tag": f"{phase_tag}:{k}"}
                 for k, u in items.items()}
         # a batch sent for this phase before a stop is resumed, however many requests remain
-        if self.cfg["api"]["use_batches"] and (len(items) > 1 or self._record_file(phase_tag).exists()):
+        wait = len(items) > 1 and role not in (self.cfg["api"].get("live_roles") or [])
+        if self.cfg["api"]["use_batches"] and (wait or self._record_file(phase_tag).exists()):
             return self._batch(reqs, phase_tag)[0]
         return self._live_many(reqs)[0]
 
@@ -369,7 +383,8 @@ class LLM:
     # ------------------------------------------------------------------ tool-using agent
     def agent(self, role: str, system: str, user: str, toolset, max_turns: int, tag: str = "",
               server_tools: list | None = None) -> str:
-        """Run a tool loop until the model stops calling tools. Returns its final text."""
+        """Run a tool loop until the model stops calling tools, or its conversation is nearly full. Returns its
+        final text."""
         if self.mock:
             return self.mock.agent(role, user, toolset, tag)
         tools = list(toolset.definitions()) + list(server_tools or [])
@@ -382,6 +397,7 @@ class LLM:
         cache = {"type": "ephemeral"}
         if self.cfg["api"].get("agent_cache_ttl", "1h") == "1h":
             cache = {"type": "ephemeral", "ttl": "1h"}
+        window, told = int(self.cfg["api"].get("context_tokens", 1_000_000)), 0
         for turn in range(max_turns):
             params = self._params(role, system, messages, None, tools, cache)
             params["cache_control"] = cache                       # cache the growing transcript
@@ -392,7 +408,7 @@ class LLM:
             if msg.stop_reason == "pause_turn":
                 continue
             if calls:
-                results = []
+                results, size = [], _conversation_tokens(msg)
                 for c in calls:
                     if msg.stop_reason == "max_tokens":
                         body, err = ("This tool call was cut off by the output limit and was NOT executed. "
@@ -402,9 +418,31 @@ class LLM:
                         body, err = toolset.execute(c.name, c.input)
                     results.append({"type": "tool_result", "tool_use_id": c.id, "content": body[:60000],
                                     "is_error": err})
+                chars = sum(len(r["content"]) for r in results)              # code has about 3 characters per token
+                full = size + chars // 2 > CONTEXT_FULL * window
+                for r in results:
+                    if full and len(r["content"]) > CONTEXT_CUT:
+                        r["content"] = (r["content"][:CONTEXT_CUT // 2] + "\n... (cut: this conversation is nearly "
+                                        "full) ...\n" + r["content"][-CONTEXT_CUT // 2:])
+                size += sum(len(r["content"]) for r in results) // 2
+                if size > CONTEXT_END * window:
+                    print(f"  {tag}: session ended after {turn + 1} turns: its conversation has reached about {size:,} "
+                          f"of {window:,} tokens", flush=True)
+                    break
                 if turn == max_turns - 3:
                     results.append({"type": "text", "text": "You have 2 turns left. Finish now: make sure "
                                     "every required file is written, then stop calling tools."})
+                elif full and told < 2:
+                    told = 2
+                    results.append({"type": "text", "text": f"This conversation is nearly full (about {size:,} of "
+                                    f"{window:,} tokens); long tool results are cut from now on. Finish now: complete "
+                                    "and test what you have begun, make sure every required file is written, then stop "
+                                    "calling tools."})
+                elif size > CONTEXT_WARN * window and told < 1:
+                    told = 1
+                    results.append({"type": "text", "text": f"This conversation has used about {size:,} of its "
+                                    f"{window:,} tokens. Read only what you still need, by line range, and complete "
+                                    "what you have begun rather than starting anything new."})
                 messages.append({"role": "user", "content": results})
                 continue
             if msg.stop_reason == "max_tokens":

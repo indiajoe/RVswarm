@@ -614,6 +614,45 @@ cyc, msg2 = run_toolsmith(llm2, cyc.reg)
 check("a rejected version is not continued: the next run writes a new one",
       "(reject, round 1)" in msg and kinds_of(llm2)[:1] == ["toolsmith"] and msg2.startswith("toolsmith: released"), (msg, msg2))
 
+
+
+class TooLong(FakeLLM):
+    """Its library session ends in an error of the API after it has written its files, as in cycle 8 (2026-12-24)."""
+
+    def agent(self, role, system, user, toolset, max_turns, tag="", server_tools=None):
+        super().agent(role, system, user, toolset, max_turns, tag, server_tools)
+        raise RuntimeError("Error code: 400 - prompt is too long: 1012841 tokens > 1000000 maximum")
+
+
+llm = TooLong()
+cyc, msg = run_toolsmith(llm, lib_reg(["c002_Q1", "c002_Q2"]))
+entry = cyc.reg["codelib"]["log"][-1]
+check("an error breaks a library run off: no release, its files are kept", "no release: orchestrator error" in msg
+      and entry.get("verdict") is None and (C.WORKSPACE / entry.get("attempt", "-") / f"lib_x{llm.k}.py").is_file(), (msg, entry))
+sub = f"library_{Path(entry['attempt']).name}"
+llm2 = continuing(llm, lib_review={f"c001_codelib_numerics:{sub}#0": "fix"})
+cyc, msg = run_toolsmith(llm2, cyc.reg)
+fixes = [u for k, t, u in llm2.calls if k == "toolsmith_fix"]
+check("... the next run starts with its reviews, not with a new version, and releases it after the repair they ask for",
+      msg.startswith("toolsmith: released") and f"lib_x{llm.k}" in msg and "toolsmith" not in kinds_of(llm2)
+      and kinds_of(llm2)[0].startswith("codelib_") and len(fixes) == 1 and f"issue from c001_codelib_numerics:{sub}#0" in fixes[0]
+      and CL.manifest(CL.latest())["algorithms_considered"] == ["c002_Q1", "c002_Q2"], (msg, short(llm2.calls), fixes[:1]))
+
+# two runs in a row that an error broke off (cycles 8 and 9 of 2026-12, before versions broken off were continued)
+llm = TooLong()
+cyc, msg = run_toolsmith(llm, lib_reg(["c002_R1", "c002_R2"]))
+later, msg = run_toolsmith(TooLong(), lib_reg(["c002_R3", "c002_R4"]))
+cyc.reg["codelib"]["log"] += later.reg["codelib"]["log"]
+cyc.reg["proposals"].update(later.reg["proposals"])
+first, llm2 = cyc.reg["codelib"]["log"][0]["attempt"], continuing(llm)
+cyc, msg = run_toolsmith(llm2, cyc.reg)
+llm3 = FakeLLM()
+cyc, msg3 = run_toolsmith(llm3, cyc.reg)
+check("of two versions that errors broke off the earlier is continued; then the later one's implementations are harvested afresh",
+      msg.startswith("toolsmith: released") and "toolsmith" not in kinds_of(llm2)
+      and all(Path(first).name in t for k, t, u in llm2.calls) and kinds_of(llm3)[:1] == ["toolsmith"]
+      and CL.manifest(CL.latest())["algorithms_considered"] == ["c002_R3", "c002_R4"], (msg, msg3, short(llm2.calls), short(llm3.calls)))
+
 cyc, llm, entry = set_aside(["c002_M1", "c002_M2"])
 llm2 = FakeLLM()
 cyc, msg = run_toolsmith(llm2, cyc.reg, cont=0)

@@ -98,13 +98,30 @@ def fake_call(role, system, user, schema=None, tag="", max_tokens=None):
 
 
 cyc.llm.call = fake_call
+cyc.reg["proposals"]["c001_P77"] = {"cycle": 1, "kind": "idea", "slot": "P01", "family": "F01", "title": "t",
+                                    "status": "queued:screen"}
+d = C.WORKSPACE / "results" / "c001_P77" / "screen_01"       # an evaluation that finished during the cycle
+d.mkdir(parents=True)
+(d / "metrics.json").write_text(json.dumps({"stage": "screen", "status": "ok", "run_dir": "screen_01", "rms_raw_daily": 2.0,
+                                            "rms_null_daily": 1.234, "min_transfer": 1.0, "effective_rms": 1.234, "gate_pass": True}))
+(d / "DONE").write_text("ok")
 cyc.digest()
 facts = prompts_seen.get("digest", "")
+check("digest: a result that came in during the cycle is in it", "1.234" in facts and "status evaluated:screen" in facts,
+      [line for line in facts.splitlines() if "c001_P77" in line])
 check("digest: queued tickets split into the swarm's algorithms and the baselines and canaries",
       "pending evaluation tickets: 5 queued (2 for the swarm's algorithms, 3 for the hand-written baselines and "
       "canaries), 1 running" in facts, [line for line in facts.splitlines() if "tickets" in line])
 check("digest: written from the model's text", (C.WORKSPACE / "digests" / "c001_DIGEST.md").read_text()
       == "# Digest, cycle 1\n\ndigest text\n")
+
+print("--- the header of a proposal")
+fm, body = C.front_matter('---\ntitle: Panel model of the RVs: blind regime breaks, and more\nuses: [ccf, time]\n'
+                          'resources: {cpus: 2, mem_gb: 8}\npredicted:\n  confidence: 0.4\n---\n# Text\n')
+check("a colon in the title does not cost the header", fm.get("title") == "Panel model of the RVs: blind regime breaks, and more"
+      and fm.get("resources") == {"cpus": 2, "mem_gb": 8} and fm.get("predicted") == {"confidence": 0.4} and body == "# Text\n", fm)
+check("a header without one is read as before", C.front_matter('---\ntitle: "A: b"\nparents: []\n---\nx')[0]
+      == {"title": "A: b", "parents": []})
 
 print("--- the progress tables for the humans' dashboard (swarm/progress.py)")
 from swarm import progress as P       # noqa: E402
@@ -210,6 +227,8 @@ expected = {"baseline_pipeline": "Reference, gate passed at full", "canary_const
 got = {k: v["outcome"] for k, v in alg.items()}
 check("progress: each outcome follows the furthest stage, its gate and the promotion thresholds (<= 0.95, <= 0.60)",
       got == expected, {k: (got.get(k), v) for k, v in expected.items() if got.get(k) != v})
+check("progress: a withdrawn algorithm is named as such", P.outcome("idea", {"status": "withdrawn: a trend in time"}, {}, {})
+      == ("Withdrawn (breaks a rule)", "failed"))
 p5 = alg.get("c001_P05", {})
 check("progress: a stage's figures, the furthest development stage and an infinite effective RMS as null",
       p5.get("dev_stage") == "full" and abs((p5.get("dev_ratio") or 0) - 0.7) < 1e-9 and p5.get("full_transfer") == 0.9

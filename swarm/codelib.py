@@ -27,12 +27,11 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 import time
 from pathlib import Path
 
-from .tools import WORKSPACE
+from .tools import WORKSPACE, algorithm_python
 
 CODELIB = WORKSPACE / "codelib"
 RELEASES = CODELIB / "releases"
@@ -342,7 +341,7 @@ def check(d: Path, base: str | None = None, timeout_s: int = 600) -> tuple[str, 
                PYTHONHASHSEED="0")
     with tempfile.TemporaryDirectory(prefix="codelib_tests_") as work:
         try:
-            pr = subprocess.run([sys.executable, "-I", "-B", str(Path(__file__).with_name("codelib_runner.py")),
+            pr = subprocess.run([algorithm_python(), "-I", "-B", str(Path(__file__).with_name("codelib_runner.py")),
                                  str(d.resolve())], cwd=work, env=env, capture_output=True, text=True,
                                 timeout=timeout_s)
         except subprocess.TimeoutExpired:

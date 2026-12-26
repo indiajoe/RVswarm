@@ -102,6 +102,8 @@ def outcome(kind: str, p: dict, res: dict, promo: dict) -> tuple[str, str]:
             return "Implementation failed", "failed"
         if status == "waiting_for_environment":
             return "Waiting for a package", "pending"
+        if status.startswith("withdrawn"):
+            return "Withdrawn (breaks a rule)", "failed"
         if status.startswith("queued:"):
             return f"Waiting for {status.split(':', 1)[1]} evaluation", "pending"
         return "Being implemented", "pending"

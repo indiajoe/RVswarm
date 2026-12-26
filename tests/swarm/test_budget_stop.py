@@ -215,4 +215,64 @@ for exc, want in ((L.AccountExhausted("the API refused c001_implement:P01#t3: cr
     except SystemExit as se:
         check(f"stop message for {type(exc).__name__}: exit 2, says '{want}'", se.code == 2 and want in logged[-1], logged[-1:])
 
+print("--- which phases go through the Message Batches API")
+llm, sent = L.LLM(cfg, tmp / "batch_state"), []
+llm.mock = None
+llm._batch = lambda reqs, tag: (sent.append("batch"), ({k: "x" for k in reqs}, {}))[1]
+llm._live_many = lambda reqs: (sent.append("live"), ({k: "x" for k in reqs}, {}))[1]
+llm.call_many("critique", "s", {"a": "u", "b": "u"}, phase_tag="c001_critique")
+llm.call_many("classify", "s", {"a": "u", "b": "u"}, phase_tag="c001_classify")
+rec = llm._record_file("c002_classify")
+rec.parent.mkdir(parents=True, exist_ok=True)
+rec.write_text("{}")
+llm.call_many("classify", "s", {"a": "u"}, phase_tag="c002_classify")
+check("reviews are batched, the cheap classification is not, unless its batch was sent before a stop",
+      sent == ["batch", "live", "batch"], sent)
+
+print("--- a tool loop ends before its conversation outgrows the context window")
+
+
+class Reader:
+    """A toolset whose every call returns 50,000 characters."""
+    definitions = staticmethod(lambda: [])
+    execute = staticmethod(lambda name, inp: ("x" * 50000, False))
+
+
+def tool_loop(obeys):
+    """LLM.agent with a model that reads five files a turn, for ever or until it is asked to finish."""
+    llm = L.LLM(cfg, tmp / "loop_state")
+    llm.mock, seen = None, []
+
+    def live(params, role, tag):
+        chars = sum(len(m["content"]) if isinstance(m["content"], str) else sum(len(b.get("content") or b.get("text", ""))
+                    for b in m["content"] if isinstance(b, dict)) for m in params["messages"])
+        if chars / 3 > 1_000_000:                                      # what the API does
+            raise api_error(anthropic.BadRequestError, 400, f"prompt is too long: {chars // 3} tokens > 1000000 maximum")
+        last = params["messages"][-1]["content"]
+        seen.append([b for b in last if isinstance(b, dict)] if isinstance(last, list) else [])
+        asked = any("Finish now" in b.get("text", "") for b in seen[-1])
+        usage = types.SimpleNamespace(input_tokens=2, cache_read_input_tokens=chars // 3 - 2, cache_creation_input_tokens=0,
+                                      output_tokens=0)
+        if obeys and asked:
+            return types.SimpleNamespace(content=[types.SimpleNamespace(type="text", text="done")], stop_reason="end_turn", usage=usage)
+        return types.SimpleNamespace(content=[types.SimpleNamespace(type="tool_use", id=str(i), name="read_file", input={})
+                                              for i in range(5)], stop_reason="tool_use", usage=usage)
+
+    llm._live = live
+    try:
+        return llm.agent("toolsmith", "system", "user", Reader(), 60, tag="t"), seen
+    except anthropic.BadRequestError as e:
+        return e, seen
+
+
+out, seen = tool_loop(obeys=False)
+notes = [b["text"] for turn in seen for b in turn if b.get("type") == "text"]
+check("a model that reads on for ever: no error; asked once to read less and once to finish",
+      out == "" and [("Read only what you still need" in n, "Finish now" in n) for n in notes[:2]] == [(True, False), (False, True)]
+      and sum("nearly full (about" in n for n in notes) == 1, (out, notes))
+sizes = [max(len(b["content"]) for b in turn if b.get("type") == "tool_result") for turn in seen if turn]
+check("... long results are cut only once the conversation is nearly full", sizes[0] == 50000 and 8000 <= sizes[-1] < 8100, sizes)
+out, seen = tool_loop(obeys=True)
+check("a model that finishes when asked ends its session itself", out == "done", out)
+
 finish(tmp)

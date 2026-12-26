@@ -5,7 +5,11 @@ from _common import check, finish, setup
 tmp = setup("codelib")
 
 import json                         # noqa: E402
+import os                           # noqa: E402
 import shutil                       # noqa: E402
+import subprocess                   # noqa: E402
+import sys                          # noqa: E402
+import types                        # noqa: E402
 from pathlib import Path            # noqa: E402
 
 from swarm import codelib as CL     # noqa: E402
@@ -216,4 +220,20 @@ dest = CL.keep_attempt(3, "# rejected\n")
 check("keep_attempt moves the working copy", dest.name == "c003" and not CL.DEV.exists()
       and (dest / "REVIEW.md").read_text() == "# rejected\n")
 print(CL.status())
+
+print("--- which Python tests algorithms and library modules")
+real_run, real_root, seen = subprocess.run, T.ROOT, []
+subprocess.run = lambda cmd, **kw: (seen.append(cmd[0]), types.SimpleNamespace(stdout="", stderr="", returncode=1))[1]
+T.ROOT = tmp                                                 # run_toy clears ROOT/state/toy_runs/<algorithm>
+try:
+    for value in ("/shared/env/bin/python", ""):             # set by config/cluster.env; empty: no such environment here
+        os.environ["RVSWARM_ALGORITHM_PYTHON"] = value
+        T.run_toy(ws / "algorithms" / "c001_X1")
+        CL.check(CL.RELEASES / CL.latest())
+finally:
+    subprocess.run, T.ROOT = real_run, real_root
+    del os.environ["RVSWARM_ALGORITHM_PYTHON"]
+check("self-tests and library tests use the cluster's environment if it is there, else the orchestrator's Python",
+      seen == ["/shared/env/bin/python"] * 2 + [sys.executable] * 2, seen)
+
 finish(tmp)
