@@ -119,6 +119,7 @@ if "$PY" -m harness.residual_diagnostics check > "$OUT/residual_diagnostics.txt"
   echo "ok    residual_diagnostics"; else echo "FAIL  residual_diagnostics (see: bin/py.sh -m harness.residual_diagnostics check)"; fail=1; fi
 # what they say about slow changes: the scatter without them, never the slow change itself; and same-day pairs
 if "$PY" - <<'PYCHECK'
+import re
 import sys
 from types import SimpleNamespace
 import numpy as np
@@ -132,7 +133,10 @@ year = np.floor(2000 + (time - 2451545.0) / 365.25).astype(int)
 drift = np.choose(year - year.min(), [-2.5, -1.0, 0.5, 1.25, 4.75])
 rv = drift + np.repeat(rng.normal(0, 1.0, n // 2), 2) + np.tile([-0.25, 0.25], n // 2)      # same-day pairs differ by 0.5
 be = SimpleNamespace(day=day, time=time, rv=rv, rv_err=np.full(n, 0.06), scal_names=["FWHMMOD", "EXTSNR"], act_names=["CaIIHK"],
-                     scalars=np.column_stack([7.07 + 0.01 * drift, np.full(n, 500.0)]), act_val=(0.2 + 0.01 * drift)[:, None])
+                     scalars=np.column_stack([7.07 + 0.01 * drift, 500.0 - 20.0 * (year - 2021)]), act_val=(0.2 + 0.01 * drift)[:, None])
+tint = rng.normal(0, 1.0, n)                                 # a colour term: blue orders +, red orders -; three without a CCF
+be.order_rv = -600.0 + rv[:, None] + np.outer(tint, np.where(np.arange(122) < 57, 0.5, -0.5)) + rng.normal(0, 0.1, (n, 122))
+be.order_rv[:, 100:103] = 0.0
 ep = Epochs(be, np.arange(n), rv - 0.5 * drift)              # "corrected": half of the drift is left
 e = {x["name"]: x for x in run_all(ep, config.load())}
 text = to_markdown(list(e.values()))
@@ -148,6 +152,12 @@ problems = [w for w, bad in (
     ("RMS of all epochs", not float(rms["RMS, all epochs"][1]) > 1.5 * within[1]),
     ("yearly mean RVs published", any("mean (m/s)" in h for h in years["header"]) or any(m in c for r in years["rows"] for c in r for m in means)),
     ("yearly means of the indices", float(years["rows"][0][4]) > float(years["rows"][-1][4])),
+    ("S/N over the years", any("S/N" in h for h in years["header"]) or any("S/N" in r[0] for r in e["conditions"]["tables"][0]["rows"])
+     or not any("S/N" in r[0] for r in e["within_years"]["tables"][1]["rows"])),
+    ("periods left in the RVs", any(re.search("period|amplitude", " ".join(h for tb in s["tables"] for h in tb["header"])) for s in e.values())
+     or len(e["timescales"]["tables"]) != 1),
+    ("blue-minus-red", not any("blue-minus-red" in r[0] for r in e["conditions"]["tables"][0]["rows"])
+     or np.corrcoef(ep.covariate("blue_minus_red")[1], ep._bin(tint))[0, 1] < 0.98),
     ("same-day pairs", same[0] != "same day" or same[1] != "200" or abs(float(same[3]) - 0.5 / np.sqrt(2)) > 0.002),
     ("a table failed", any(x.get("error") for x in e.values()) or "same day" not in text)) if bad]
 if problems:
@@ -155,5 +165,51 @@ if problems:
 sys.exit(1 if problems else 0)
 PYCHECK
 then echo "ok    residual_diagnostics_slow_changes"; else echo "FAIL  residual_diagnostics_slow_changes"; fail=1; fi
+# from day to day, within a day, day-by-day lags, and against the best other algorithms (evaluate.best_others)
+if "$PY" - "$OUT/others" <<'PYCHECK'
+import json
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+import numpy as np
+from harness import config, evaluate
+from harness.residual_diagnostics import Epochs, run_all
+rng = np.random.default_rng(2)
+n = 400                                                      # 200 days in a row with two spectra each
+day = np.repeat(2459250 + np.arange(n // 2), 2)
+zen = rng.uniform(20.0, 65.0, n)
+air = 1.0 / (np.cos(np.radians(zen)) + 0.50572 * (96.07995 - zen) ** -1.6364)
+fast = np.repeat(rng.normal(0, 1.0, n // 2), 2)              # a new value every day, also in the line width
+rv = fast + 0.8 * air + rng.normal(0, 0.05, n)
+be = SimpleNamespace(day=day, time=day + np.tile([0.20, 0.27], n // 2), rv=rv, rv_err=np.full(n, 0.06), scal_names=["FWHMMOD", "ZENITH"],
+                     scalars=np.column_stack([7.07 + 0.002 * fast - 0.0005 * air + rng.normal(0, 1e-5, n), zen]), act_names=[], act_val=np.zeros((n, 0)))
+other = [("c001_P01", "F01", rv + rng.normal(0, 0.01, n)), ("c001_P02", "F02", rng.normal(0, 1.0, n))]
+e = {x["name"]: x for x in run_all(Epochs(be, np.arange(n), rv, others=other), config.load())}
+row = lambda name, k=0: {r[0]: [float(v) if v != "-" else None for v in r[1:]] for r in e[name]["tables"][k]["rows"]}
+d2d, wd, sim, sf = row("day_to_day"), row("within_day"), list(row("similarity").values()), row("timescales")
+# best_others: the best per family with a passed gate, the baselines, never itself, a canary or the pipeline
+root = Path(sys.argv[1])
+config.WORKSPACE, config.STATE = root / "workspace", root / "state"
+for a, fam, eff, gate in (("c001_P01", "F01", 1.5, True), ("c001_P02", "F01", 1.2, True), ("c001_P03", "F02", 0.9, False), ("c001_P04", "F03", 1.4, True),
+                          ("c001_P05", "F04", 1.0, True), ("baseline_x", None, 2.0, True), ("baseline_pipeline", None, 2.0, True), ("canary_y", None, 0.1, True)):
+    (config.WORKSPACE / "results" / a / "full_01").mkdir(parents=True)
+    (config.WORKSPACE / "results" / a / "full_01" / "metrics.json").write_text(json.dumps({"status": "ok", "gate_pass": gate, "effective_rms": eff, "family": fam}))
+    (config.STATE / "run_cache" / a).mkdir(parents=True)
+    np.savez(config.STATE / "run_cache" / a / "k1.npz", source="screen_01", rv_clean=np.full(7, eff))
+    np.savez(config.STATE / "run_cache" / a / "k2.npz", source="sealed_01", rv_clean=np.zeros(9))
+best = evaluate.best_others("c001_P05", 7)
+problems = [w for w, bad in (
+    ("day to day", not d2d["change of CCF FWHM (FWHMMOD, km/s)"][0] > 0.9),
+    ("within a day", abs(wd["corrected RV (m/s)"][0] - 0.8) > 0.05 or not wd["corrected RV (m/s)"][1] > 10
+     or abs(wd["CCF FWHM (FWHMMOD, km/s)"][0] + 0.0005) > 0.00002 or len(wd) != 3),
+    ("similarity", not (sim[0][1] > 0.99 and abs(sim[1][1]) < 0.25 and sim[0][3] > sim[1][3])),
+    ("lags of single days", [sf[k][0] for k in ("1 d", "2 d", "3 d")] != [199, 198, 197]),
+    ("the best others", [(a, f, v[0]) for a, f, v in best] != [("c001_P02", "F01", 1.2), ("c001_P04", "F03", 1.4), ("baseline_x", "baseline", 2.0)]),
+    ("a table failed", any(x.get("error") for x in e.values()))) if bad]
+if problems:
+    print("residual diagnostics, wrong:", problems, d2d, wd, sim, sf, best)
+sys.exit(1 if problems else 0)
+PYCHECK
+then echo "ok    residual_diagnostics_new_tables"; else echo "FAIL  residual_diagnostics_new_tables"; fail=1; fi
 rm -rf "$OUT"
 [ $fail = 0 ] && echo "ALL SELF-TESTS PASSED" || { echo "SELF-TEST FAILURES"; exit 1; }

@@ -13,7 +13,7 @@ What compute(ep) gets (see Epochs in __init__.py), all per epoch, in time order:
   ep.activity("CaIIHK")         any DRP activity index (None if absent)
   ep.covariate("fwhm")          (label, values) of a derived quantity: see COVARIATES in __init__.py
 Helpers you can import from harness.residual_diagnostics:
-  pearson, spearman, slope, robust_sigma, skewness, excess_kurtosis, sine_amplitudes, periodogram
+  pearson, spearman, slope, robust_sigma, skewness, excess_kurtosis
 
 What compute(ep) returns: one table {"header": [...], "rows": [[...], ...], "note": "..."} or a
 list of tables. Cells are short text labels or single numbers (None shows as "-"). Return

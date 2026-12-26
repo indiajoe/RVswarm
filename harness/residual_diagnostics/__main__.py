@@ -27,7 +27,9 @@ def main(argv=None) -> None:
     idx = np.argsort(be.time, kind="stable")
     X = np.column_stack([be.scalars[idx, list(be.scal_names).index("FWHMMOD")], np.ones(idx.size)])
     rv_clean = be.rv[idx] - X @ np.linalg.lstsq(X, be.rv[idx], rcond=None)[0]    # stand-in correction
-    ep = Epochs(be, idx, rv_clean, min_obs=cfg["data"].get("min_obs_per_day", 1))
+    noise = np.random.default_rng(5).normal(0, 0.5, (2, idx.size))               # stand-ins for other algorithms
+    ep = Epochs(be, idx, rv_clean, min_obs=cfg["data"].get("min_obs_per_day", 1),
+                others=[("c000_P01", "F01", rv_clean + noise[0]), ("baseline_x", "baseline", be.rv[idx] + noise[1])])
     errors = []
     entries = run_all(ep, cfg, on_error=lambda n, e: errors.append((n, e)))
     print(to_markdown(entries))

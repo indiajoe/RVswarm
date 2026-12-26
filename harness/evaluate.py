@@ -341,6 +341,35 @@ def write_report(out: Path, alg_id: str, stage: str, m: dict, man: dict, runs: l
     (out / "report.md").write_text("\n".join(L) + "\n")
 
 
+def best_others(alg_id: str, n_obs: int, n_families: int = 6) -> list[tuple[str, str, np.ndarray]]:
+    """For the diagnostic `similarity`: the best algorithm of each approach family (full stage, gate passed; the best
+    `n_families` families) and the hand-written activity baselines, without alg_id itself: [(name, family, rv_clean of
+    its run without planets on the development data)]. Results of withdrawn algorithms are not in results/."""
+    latest = {}
+    for p in sorted((config.WORKSPACE / "results").glob("*/full_*/metrics.json")):
+        try:
+            latest[p.parent.parent.name] = json.loads(p.read_text())             # the last run of the full stage
+        except (OSError, json.JSONDecodeError):
+            continue
+    best, base = {}, []
+    for a, m in latest.items():
+        eff = m.get("effective_rms")
+        if a == alg_id or a.startswith("canary_") or a == "baseline_pipeline" or m.get("status") != "ok":
+            continue
+        if a.startswith("baseline_"):
+            base.append((a, "baseline"))
+        elif m.get("gate_pass") and eff is not None and eff == eff:
+            best[m.get("family")] = min(best.get(m.get("family"), (float("inf"), "")), (eff, a))
+    out = []
+    for a, fam in [(a, str(f)) for f, (e, a) in sorted(best.items(), key=lambda x: x[1])[:n_families]] + sorted(base):
+        for f in sorted((config.STATE / "run_cache" / a).glob("*.npz"), key=lambda q: q.stat().st_mtime, reverse=True):
+            with np.load(f, allow_pickle=False) as z:
+                if str(z["source"]).startswith(("screen", "full")) and z["rv_clean"].shape == (n_obs,):
+                    out.append((a, fam, np.array(z["rv_clean"], float)))
+                    break
+    return out
+
+
 def evaluate(alg_id: str, stage: str, alg_dir: Path | None = None, out_root: Path | None = None,
              backend_spec: dict | None = None, keep_scratch: bool = False) -> dict:
     cfg = config.load()
@@ -652,8 +681,8 @@ def evaluate(alg_id: str, stage: str, alg_dir: Path | None = None, out_root: Pat
     rd = None
     if runs[0]["status"] == "ok" and stage != "toy" and (cfg.get("residual_diagnostics") or {}).get("enabled", True):
         try:
-            ep = residual_diagnostics.Epochs(be, index, runs[0]["rv_clean"], score_days,
-                                             cfg["data"]["min_obs_per_day"])
+            ep = residual_diagnostics.Epochs(be, index, runs[0]["rv_clean"], score_days, cfg["data"]["min_obs_per_day"],
+                                             others=best_others(alg_id, index.size) if publish else ())
             rd = residual_diagnostics.run_all(ep, cfg)
         except Exception as e:                                   # never let a diagnostic stop a result
             rd = [{"name": "harness", "title": "Residual diagnostics",

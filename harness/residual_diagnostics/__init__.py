@@ -31,6 +31,7 @@ RULES, enforced here
 """
 from __future__ import annotations
 
+import copy
 import importlib.util
 import math
 import time
@@ -40,7 +41,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import score
+from .. import l2io, score
 
 C_MS = 299_792_458.0
 KITT_PEAK_LON_DEG = -111.600          # WIYN / NEID, east positive
@@ -66,9 +67,12 @@ class Epochs:
       same_day_differences() -> RV differences between single spectra of the same day (corrected, pipeline)
       scalar(name)   -> any header scalar: FWHMMOD, BISMOD, ZENITH, WVAPOR, CCDTEMP, ENV* ...
       activity(name) -> any DRP activity index: CaIIHK, Ha06_1, NaI, CaIRT1 ...
+      singles()      -> the same quantities for single spectra instead of epochs
+      within_years(x) -> x (one value per epoch) minus the mean of its calendar year
+    others: the best other algorithms, [(name, family, their corrected RVs per epoch)] (evaluate.best_others)
     """
 
-    def __init__(self, backend, index, rv_clean, days=None, min_obs: int = 1):
+    def __init__(self, backend, index, rv_clean, days=None, min_obs: int = 1, others=()):
         be, idx = backend, np.asarray(index, dtype=np.int64)
         c0 = np.asarray(rv_clean, dtype=float)
         self._be, self._idx, self._min_obs = be, idx, int(min_obs)
@@ -96,6 +100,7 @@ class Epochs:
         self.t = self.jd - (self.jd[0] if self.n else 0.0)
         self.decimal_year = 2000.0 + (self.jd - 2451545.0) / 365.25
         self.day_of_year = np.floor((self.jd - 2451544.5) % 365.25) + 1
+        self.others = [(name, family, self._bin(rv)) for name, family, rv in others]
 
     def _bin(self, x) -> np.ndarray:
         x = np.asarray(x, dtype=float)
@@ -110,6 +115,25 @@ class Epochs:
             for x, o in zip((self._c0, np.asarray(self._be.rv[self._idx], float)), out):
                 o.append(x[i[b]] - x[i[a]])
         return tuple(np.concatenate(o) if o else np.zeros(0) for o in out)
+
+    def singles(self) -> "Epochs":
+        """This object with one value per spectrum instead of one per epoch from covariate(), scalar() and
+        activity(); `corrected` and `pipeline` likewise. NaN for spectra that are not scored."""
+        s = copy.copy(self)
+        inside = self._ok & np.isin(self._day, self._days)
+        s._bin = lambda x: np.where(inside, np.asarray(x, dtype=float), np.nan)
+        s.corrected, s.pipeline = s._bin(self._c0), s._bin(self._be.rv[self._idx])
+        return s
+
+    def within_years(self, x, min_epochs: int = 3) -> np.ndarray:
+        """x minus the mean of its calendar year; NaN in years with fewer epochs (their mean would be mostly
+        their own noise)."""
+        x, year = np.array(x, dtype=float), np.floor(self.decimal_year).astype(int)
+        for y in np.unique(year):
+            m = year == y
+            enough = np.count_nonzero(m) >= min_epochs and np.isfinite(x[m]).any()
+            x[m] = x[m] - np.nanmean(x[m]) if enough else np.nan
+        return x
 
     def scalar(self, name: str):
         names = list(self._be.scal_names)
@@ -172,6 +196,24 @@ def _hour_angle(ep: Epochs):
     return ep._bin((h + 12.0) % 24.0 - 12.0)
 
 
+def _blue_minus_red(ep: Epochs):
+    """Median RV change of the orders below 5300 A minus that of the orders above. A planet moves both alike, so
+    it cancels. Orders without a CCF (0.0 or NaN in the DRP files) are left out."""
+    o = getattr(ep._be, "order_rv", None)
+    if o is None:
+        return None
+    o = np.array(o[ep._idx], dtype=float)
+    o[o == 0.0] = np.nan
+    use = np.isfinite(o).mean(axis=0) >= 0.95
+    blue = 613000.0 / (l2io.ORDER_MAX - np.arange(o.shape[1])) < 5300.0       # order m is centred near 613000/m A
+    if (use & blue).sum() < 5 or (use & ~blue).sum() < 5:
+        return None
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        d = o - np.nanmean(o, axis=0)
+        return ep._bin(np.nanmedian(d[:, use & blue], axis=1) - np.nanmedian(d[:, use & ~blue], axis=1))
+
+
 def _act(name):
     return lambda ep: ep.activity(name)
 
@@ -190,6 +232,9 @@ COVARIATES = {
     "bisector": ("CCF bisector span (BISMOD, km/s)", _sc("BISMOD")),
     "ca_hk": ("Ca II H&K index (CaIIHK)", _act("CaIIHK")),
     "h_alpha": ("H-alpha index (Ha06_1)", _act("Ha06_1")),
+    "blue_minus_red": ("blue-minus-red order RV (split at 5300 A, m/s)", _blue_minus_red),
+    # not over all epochs: the S/N falls steadily over the years and would stand in for time
+    "snr": ("S/N (EXTSNR, single frame)", _sc("EXTSNR")),
 }
 
 
@@ -249,43 +294,6 @@ def excess_kurtosis(y) -> float:
     y = y[np.isfinite(y)]
     s = y.std()
     return float(np.mean((y - y.mean()) ** 4) / s ** 4 - 3.0) if y.size > 3 and s > 0 else float("nan")
-
-
-def sine_amplitudes(t, y, periods) -> np.ndarray:
-    """Semi-amplitude of the least-squares sinusoid (with a free mean) at each trial period."""
-    t, y = _pair(t, y)
-    periods = np.atleast_1d(np.asarray(periods, float))
-    if t.size < 5:
-        return np.full(periods.size, np.nan)
-    out = np.empty(periods.size)
-    for a in range(0, periods.size, 2000):                    # bounded memory
-        w = 2 * np.pi / periods[a:a + 2000, None]
-        c, s = np.cos(w * t[None, :]), np.sin(w * t[None, :])
-        n = t.size
-        A = np.empty((c.shape[0], 3, 3))
-        A[:, 0, 0] = n
-        A[:, 0, 1] = A[:, 1, 0] = c.sum(1)
-        A[:, 0, 2] = A[:, 2, 0] = s.sum(1)
-        A[:, 1, 1] = (c * c).sum(1)
-        A[:, 2, 2] = (s * s).sum(1)
-        A[:, 1, 2] = A[:, 2, 1] = (c * s).sum(1)
-        r = np.stack([np.full(c.shape[0], y.sum()), c @ y, s @ y], axis=1)
-        A += np.eye(3)[None] * 1e-9 * n
-        coef = np.linalg.solve(A, r[..., None])[..., 0]
-        out[a:a + 2000] = np.hypot(coef[:, 1], coef[:, 2])
-    return out
-
-
-def periodogram(t, y, pmin: float, pmax: float, oversample: float = 5.0, max_freq: int = 20000):
-    """(periods, semi-amplitudes) on a uniform frequency grid between 1/pmax and 1/pmin."""
-    t, _ = _pair(t, y)
-    span = float(t.max() - t.min()) if t.size else 0.0
-    if span <= 0 or pmax <= pmin:
-        return np.zeros(0), np.zeros(0)
-    df = 1.0 / (oversample * span)
-    nf = int(min(max_freq, max(10, (1.0 / pmin - 1.0 / pmax) / df)))
-    f = np.linspace(1.0 / pmax, 1.0 / pmin, nf)
-    return 1.0 / f, sine_amplitudes(t, y, 1.0 / f)
 
 
 # ------------------------------------------------------------------------------- framework
