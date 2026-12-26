@@ -61,6 +61,14 @@ families of ideas.
 See `ALGORITHM_INTERFACE.md` section 6. In short: RMS of the corrected RVs over all epochs, divided by the worst planet-amplitude transfer when that is below 1, with a gate
 requiring every injected planet to be recovered within 20 % in amplitude.
 
+**The reference to beat is simple.** `baseline_comb_decorr` takes the mean RV of the orders that
+are calibrated with the laser comb throughout and subtracts one ordinary least-squares fit of
+Ca II H&K, FWHM and bisector. On the development data it leaves an RMS of 1.21 m/s, as much as
+the most complex methods so far. What it does not do: it can lose planets with periods of 120 to
+400 days, because the indicators vary with the seasons, and like all methods so far it hardly
+reduces the scatter between days one to three days apart. A new method should say which of these
+it improves, and by how much. Every report compares its RVs with those of this baseline.
+
 ## The spirit of the collaboration
 
 * Diversity of approach is an explicit goal. A portfolio of genuinely different

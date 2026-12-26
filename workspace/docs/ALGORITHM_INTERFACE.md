@@ -325,20 +325,23 @@ Every development-data report also has a section **Residual diagnostics**, compu
 harness from the un-injected run: the shape of the residual distribution; correlations of
 the corrected RVs with observing conditions (barycentric correction, solar zenith angle and
 airmass, hour angle, water vapour) and with activity indicators (FWHM, bisector, Ca II H&K,
-H-alpha, the blue-minus-red RV difference); the RMS and the same correlations, and the one
-with the S/N, after each calendar year's mean is subtracted; the structure function, from
-pairs on the same day upwards, day by day up to 8 days; for pairs 0.5 to 5 days apart, the
-correlation of the change in RV with the changes of the indicators and the hour angle; the
-dependence of the RVs and the indicators on airmass within a day; the correlation with the
-corrected RVs of the best algorithm of each other family and of the baselines; mean and RMS
-per season; RMS per year next to the yearly means of Ca II H&K and FWHM. The RVs' statistics
-are shown next to those of the pipeline RVs. Use them to find what structure is left in the
-residuals. The human scientists maintain this list: ask for another diagnostic with a
-`REQUEST TO HUMANS:` line in a post-mortem. Sealed reports contain none. Asked for and
-declined, because they would help to suppress signals instead of explaining them: the yearly
-mean RVs or any fit of the slow drift; the periods and amplitudes left in the corrected RVs,
-in whatever form; the S/N over the years; how the hidden planets changed an algorithm's
-inputs or metrics; and the distortion in cm/s.
+H-alpha, the blue-minus-red RV difference of all orders and of the comb-calibrated ones);
+the RMS and the same correlations, and the one with the S/N, after each calendar year's mean
+is subtracted, and the RMS after the mean of each calibration period is; the structure
+function, from pairs on the same day upwards, day by day up to 8 days; for pairs 0.5 to 5
+days apart, the correlation of the change in RV with the changes of the indicators, the hour
+angle, the airmass, the water vapour and the instrument drift; the dependence of the RVs and
+the indicators on airmass within a day; the correlation with the corrected RVs of the best
+algorithm of each other family, of the baselines and of the plain mean of the
+comb-calibrated orders; mean and RMS per season; RMS per year, next to the yearly means of
+Ca II H&K and FWHM, and per calibration period. The RVs' statistics are shown next to those
+of the pipeline RVs. Use them to find what structure is left in the residuals. The human
+scientists maintain this list: ask for another diagnostic with a `REQUEST TO HUMANS:` line
+in a post-mortem. Sealed reports contain none. Asked for and declined, because they would
+help to suppress signals instead of explaining them: the yearly mean RVs or any fit of the
+slow drift; the periods and amplitudes left in the corrected RVs, in whatever form; the S/N
+over the years; how the hidden planets changed an algorithm's inputs or metrics; and the
+distortion in cm/s.
 
 Stages: `screen` (development data, 1 injection) -> `full` (development
 data, 2 injections; its un-injected run is the screen one when the code is unchanged) ->

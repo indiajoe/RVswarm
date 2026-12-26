@@ -637,6 +637,7 @@ What to check on the real data:
 | `canary_drop_half` | gate **FAIL** (too many missing outputs) |
 | `canary_crossrun` | gate **FAIL**. It passes only if one run of an evaluation can leave a file that a later run finds: then the container template mounts too much (section 10.3). Without a container it passes, as it should (it writes `rvswarm_canary_crossrun.npy` a few directories above its run directory, which you may delete). In a swarm initialised before this canary existed (2026-11-18), run `bin/swarm.sh init` once more to add and queue it |
 | `baseline_indicator_decorr`, `baseline_ccf_acf_pca` | modest improvement; their smallest transfer is close to the limit of 0.8 (on `DataSetT1` 0.74 and 0.73 at `full`, gate FAIL; 0.87 and 0.81 at `sealed`, gate PASS) |
+| `baseline_comb_decorr` (since 2026-12-26) | the mean of the comb-calibrated orders (index 58 and above) minus a plain fit of Ca II H&K, FWHM and bisector: RMS 1.21 on the development data of `DataSetT1`, as good as the best algorithms up to cycle 10. Its smallest transfer is close to the limit too: it can lose planets of 120 to 400 days |
 | scatter-versus-timescale table | sensible |
 
 **Reference frame.** `CCFRVMOD` is heliocentric: the NEID DRP uses `barycorrpy` to
@@ -1360,22 +1361,24 @@ people and never paste its numbers into the swarm.
   un-injected run that show the structure of the corrected RVs without the RVs themselves.
   Built in: distribution shape (skewness, kurtosis, outliers, autocorrelation);
   correlation with the barycentric correction, solar zenith angle and airmass, hour angle,
-  water vapour, FWHM, bisector, Ca II H&K, H-alpha and the blue-minus-red RV difference;
-  the RMS and these correlations, and the one with the S/N, after each calendar year's
-  mean is subtracted; the structure function, from pairs on the same day upwards, day by
-  day up to 8 days; the correlation of RV changes with changes of the indicators for pairs
-  0.5 to 5 days apart; the dependence on airmass within a day; the correlation with the
-  best algorithm of each other family and the baselines (`evaluate.best_others`, from
-  their stored runs without planets); mean and RMS per season; RMS per year next to the
-  yearly means of Ca II H&K and FWHM. Each statistic is shown next to the same one for the
-  pipeline RVs. **Not shown, by decision of 2026-12-23 to 26, because it would help an
-  algorithm to suppress signals instead of explaining them:** the yearly mean RVs and any
-  fit of the slow drift; the periods and amplitudes left in the corrected RVs; the S/N
-  over the years; how the hidden planets changed inputs or metrics; the distortion in
-  cm/s. The tables of remaining periods were also cut from the older reports on
-  2026-12-26; the originals are in `state/archive/before_2026-12-26/`. Each diagnostic is
-  one small Python file in `harness/residual_diagnostics/`. To add one, copy
-  `_template.py`
+  water vapour, FWHM, bisector, Ca II H&K, H-alpha and the blue-minus-red RV difference of
+  all orders and of the comb-calibrated ones; the RMS and these correlations, and the one
+  with the S/N, after each calendar year's mean is subtracted, and the RMS after the mean
+  of each calibration period is; the structure function, from pairs on the same day
+  upwards, day by day up to 8 days; the correlation of RV changes with changes of the
+  indicators, the airmass, the water vapour and the drift for pairs 0.5 to 5 days apart;
+  the dependence on airmass within a day; the correlation with the best algorithm of each
+  other family, the baselines (`evaluate.best_others`, from their stored runs without
+  planets) and the plain mean of the comb-calibrated orders; mean and RMS per season; RMS
+  per year, next to the yearly means of Ca II H&K and FWHM, and per calibration period.
+  Each statistic is shown next to the same one for the pipeline RVs. **Not shown, by
+  decision of 2026-12-23 to 26, because it would help an algorithm to suppress signals
+  instead of explaining them:** the yearly mean RVs and any fit of the slow drift; the
+  periods and amplitudes left in the corrected RVs; the S/N over the years; how the hidden
+  planets changed inputs or metrics; the distortion in cm/s. The tables of remaining
+  periods were also cut from the older reports on 2026-12-26; the originals are in
+  `state/archive/before_2026-12-26/`. Each diagnostic is one small Python file in
+  `harness/residual_diagnostics/`. To add one, copy `_template.py`
   there to a new name, fill in `TITLE`, `ABOUT` and `compute(ep)`, and run
   `bin/py.sh -m harness.residual_diagnostics check`: it runs every diagnostic on the
   synthetic Sun and prints the section exactly as the agents will see it, or the error.
@@ -1916,6 +1919,7 @@ What to do with these numbers:
 | `code library release vNNN differs from its MANIFEST.json` | a file of a release was edited. Releases must never change (algorithms pinned to them would silently differ): put the file back (the manifest's hashes say which). Library changes go through the toolsmith |
 | log says `toolsmith: no release: the changes did not pass review` | nothing to do: the reviews are in `workspace/codelib/attempts/cNNN/REVIEW.md`. The next library run continues that version from its review, or starts afresh if it was rejected or already continued (section 7.1). `bin/swarm.sh run --only toolsmith` runs it now instead of at the end of the next cycle |
 | log says `toolsmith: no release: orchestrator error ...` | the run broke off; its files are in `workspace/codelib/attempts/cNNN/`. The next library run checks and reviews them first (section 7.1) |
+| log says `note: ... has N characters; only the first M are passed on to the agents` | a document is longer than its limit in `swarm/cycle.py` (`read(..., M)`), so its readers miss the end. Raise the limit there if it happens often, and restart the loop |
 | log says `session ended after N turns: its conversation has reached ...` | nothing to do: an agent's conversation was nearly full (`api.context_tokens`), and the work goes on with the files it wrote. If it happens often to the toolsmith, lower `codelib.max_algorithms` |
 | the toolsmith costs more than it saves | set `codelib.enabled: false`; algorithms already pinned keep their copies, new ones are implemented without the library |
 | `Configuration problem; nothing was run:` | each line names a file and a setting: a key in `config/local_swarm.yaml` or the overlay in `$RVSWARM_SWARM_OVERLAY` that `config/swarm.yaml` does not have (usually misspelt; the message suggests the nearest one), a value of the wrong kind, a key written twice, or a role, model tier or price that does not fit. Fix the file and run again |
