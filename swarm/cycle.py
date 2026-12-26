@@ -150,11 +150,22 @@ def reduction_doc(red_dir: Path, cap: int = 700) -> str:
     return (doc[:cap] + " ...") if len(doc) > cap else (doc or "(no docstring)")
 
 
+_CUT: set[Path] = set()
+
+
 def read(p: Path, cap: int | None = None) -> str:
+    """A document for a prompt, at most `cap` characters of it. A cut is logged (once per file and process): the
+    reader misses the end, which is where a post-mortem has its next step and a report the algorithm's own numbers."""
     if not p.exists():
         return ""
     s = p.read_text(errors="replace")
-    return s if cap is None or len(s) <= cap else s[:cap] + "\n... (truncated)"
+    if cap is None or len(s) <= cap:
+        return s
+    if p not in _CUT:
+        _CUT.add(p)
+        log(f"note: {p.relative_to(ROOT) if p.is_relative_to(ROOT) else p} has {len(s)} characters; only the first {cap} "
+            "are passed on to the agents")
+    return s[:cap] + "\n... (truncated)"
 
 
 def _code_sha(alg_dir: Path) -> str:
@@ -396,9 +407,9 @@ class Cycle:
                 lines += [f"Moderator {w}"[:1500] for w in p.get("moderator_notes", [])]
                 if i >= len(mine) - 2:                     # reviewers' last word on the final draft's predecessor
                     for cf in last_critiques(pdir(pid, self.reg)):
-                        lines.append(f"Reviewer's final-round critique ({cf.stem.split('_', 2)[-1]}):\n" + read(cf, 3000))
+                        lines.append(f"Reviewer's final-round critique ({cf.stem.split('_', 2)[-1]}):\n" + read(cf, 6000))
                 for pm in sorted((WORKSPACE / "postmortems").glob(f"{pid}__*.md")):
-                    lines.append(f"Post-mortem ({pm.stem.split('__')[1]}):\n" + read(pm, 6000))
+                    lines.append(f"Post-mortem ({pm.stem.split('__')[1]}):\n" + read(pm, 10000))
             out.append("\n".join(l for l in lines if l))
         return "\n\n".join(out)
 
@@ -469,11 +480,11 @@ class Cycle:
         for pid, stage in todo:
             p = self.reg["proposals"][pid]
             reports = "\n\n".join(
-                f"--- stage {s} ---\n" + read(WORKSPACE / "results" / pid / r["run_dir"] / "report.md", 14000)
+                f"--- stage {s} ---\n" + read(WORKSPACE / "results" / pid / r["run_dir"] / "report.md", 40000)
                 for s, r in p["results"].items() if s not in p.get("postmortems", []))
             items[f"{pid}__{stage}"] = prompts.postmortem_prompt(
                 self.slots.get(p.get("slot")), pid, spec_text(pid, self.reg),
-                read(WORKSPACE / "algorithms" / pid / "IMPLEMENTATION_NOTES.md", 8000), reports, self.references())
+                read(WORKSPACE / "algorithms" / pid / "IMPLEMENTATION_NOTES.md", 20000), reports, self.references())
         out = self.llm.call_many("postmortem", self.system, items, phase_tag=self.tag("postmortem"))
         (WORKSPACE / "postmortems").mkdir(exist_ok=True)
         requests = []
@@ -499,7 +510,7 @@ class Cycle:
             return
         pms = sorted((WORKSPACE / "postmortems").glob("*.md"), key=lambda p: p.stat().st_mtime)[-8:]
         material = ("## Registry\n" + registry.render(self.reg) + "\n## Recent post-mortems\n"
-                    + "\n\n".join(read(p, 5000) for p in pms))[:150000]
+                    + "\n\n".join(read(p, 10000) for p in pms))[:200000]
         personas = [k for k in prompts.PERSONAS if not k.startswith("skeptic")]
         out_dir = WORKSPACE / "seminars"
         out_dir.mkdir(exist_ok=True)
@@ -551,7 +562,7 @@ class Cycle:
                                   "this picture this cycle; use it to combine or contrast, not to imitate):\n"
                                   + self.leaderboard_md())
                     sems = sorted((WORKSPACE / "seminars").glob("*.md"))[-2:]
-                    shared += [read(s, 7000).split("<details>")[0] for s in sems]
+                    shared += [read(s).split("<details>")[0] for s in sems]            # the minutes, not the transcript
                 human = "\n\n".join(human_all.values()) if (i + self.n) % 3 == 0 else ""
                 nb = read(WORKSPACE / "agents" / sid / "notebook.md")[-6000:]
                 # during the independent opening cycles a proposer sees only its own reduction steps
@@ -618,7 +629,7 @@ class Cycle:
         todo = [p for p in self.this_cycle() if not self.reg["proposals"][p].get("family")]
         fams = "\n".join(f"{f}: {v['name']} -- {v['description']}" for f, v in self.reg["families"].items())
         existing = "\n".join(f"{pid} [{p.get('family')}]: {p.get('summary') or p.get('title')}"
-                             for pid, p in self.reg["proposals"].items() if p.get("family"))[-30000:]
+                             for pid, p in self.reg["proposals"].items() if p.get("family"))[-100000:]
         items = {pid: prompts.classify_prompt(pid, read(pdir(pid, self.reg) / "PROPOSAL.md", 30000), fams, existing)
                  for pid in todo}
         out = self.llm.call_many("classify", self.system, items, prompts.CLASSIFY_SCHEMA, self.tag("classify"))
@@ -752,7 +763,7 @@ class Cycle:
         bad_reuse = {pid: x for pid in cands if (x := self.reuse_problem(pid))}
         specs = "\n\n".join(f"<proposal id=\"{pid}\" family=\"{self.reg['proposals'][pid]['family']}\" "
                             f"novelty=\"{self.reg['proposals'][pid].get('novelty', 0.5):.2f}\">\n"
-                            f"{spec_text(pid, self.reg)[:26000]}\n</proposal>" for pid in cands)
+                            f"{spec_text(pid, self.reg)}\n</proposal>" for pid in cands)
         human = "\n\n".join(f"[{k}]\n{v}" for k, v in self.human_suggestions().items())
         early = self.n <= self.c["independence_cycles"]
         K = self.c["select_per_cycle"]
@@ -1057,7 +1068,7 @@ class Cycle:
                     review, num = reviewed["review"], reviewed["num"]
                     toy_ok, toy_report, passed = reviewed["toy_ok"], reviewed["toy_report"], reviewed["passed"]
                     fix_started = reviewed["code_sha"] != _code_sha(alg_dir)
-                    spec, files = read(alg_dir / "SPEC.md", 40000), self._alg_files(alg_dir, reused, lib_ver)
+                    spec, files = read(alg_dir / "SPEC.md", 60000), self._alg_files(alg_dir, reused, lib_ver)
                     reviewed = None
                 else:
                     if reused:
@@ -1079,7 +1090,7 @@ class Cycle:
                                        f"before and after: {change}. An optimisation must change results by "
                                        "rounding only.")
                         before = None
-                    spec, files = read(alg_dir / "SPEC.md", 40000), self._alg_files(alg_dir, reused, lib_ver)
+                    spec, files = read(alg_dir / "SPEC.md", 60000), self._alg_files(alg_dir, reused, lib_ver)
                     uses_lib = bool(lib_used())
                     # code reviewer and numerical analyst, independently; one batch (half price) or live
                     reqs = {"review": {"role": "review", "system": self.system, "schema": prompts.REVIEW_SCHEMA,
@@ -1461,9 +1472,9 @@ class Cycle:
             pms = sorted((WORKSPACE / "postmortems").glob(f"{pid}__*.md"))
             parts.append(f"### Family {f} ({self.reg['families'][f]['name']}): {pid} \"{p['title']}\"\n"
                          f"{result_line(pid, b['stage'], b)}\n\nSpecification (start):\n{spec_text(pid, self.reg)[:5000]}"
-                         f"\n\nPost-mortem:\n{read(pms[-1], 5000) if pms else '(none yet)'}")
+                         f"\n\nPost-mortem:\n{read(pms[-1], 10000) if pms else '(none yet)'}")
         sems = sorted((WORKSPACE / "seminars").glob("*.md"))[-2:]
-        parts += [read(s, 6000).split("<details>")[0] for s in sems]
+        parts += [read(s).split("<details>")[0] for s in sems]
         ids = sorted(self.slots)
         k = max(1, round(self.c["informed_fraction"] * len(ids)))
         text = self.llm.call("crosspollinate", self.system,

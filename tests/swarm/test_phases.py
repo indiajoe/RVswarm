@@ -201,4 +201,45 @@ check("next cycle: only the declined request is asked for, under a new id",
 check("next cycle: both requests are now recorded as done",
       reg.get("human_done") == ["PRIORITY_b.md", "PRIORITY_a.md"], reg.get("human_done"))
 
+# --- the agents get whole documents ---------------------------------------------------------------
+seen = {}
+
+
+def capture(role, system, items, schema=None, phase_tag=""):
+    seen.update(items)
+    raise Crash()                    # nothing after the request matters here
+
+
+def prompts_of(phase, reg):
+    """The prompts that a phase would send, for this registry."""
+    seen.clear()
+    cyc = cycle_with()
+    cyc.reg, cyc.llm.call_many = reg, capture
+    try:
+        getattr(cyc, phase)()
+    except Crash:
+        pass
+    return "\n".join(seen.values())
+
+
+long = lambda end, n: "x" * n + f"\n{end}\n"
+reg = on_disk()
+pid = this_cycle(reg, 1)[0]
+reg["proposals"][pid].update(results={"full": {"run_dir": "full_01"}}, postmortems=[])
+for path, end, n in ((WS / "results" / pid / "full_01" / "report.md", "END OF THE REPORT", 20000),
+                     (WS / "algorithms" / pid / "IMPLEMENTATION_NOTES.md", "END OF THE NOTES", 15000)):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(long(end, n))
+sent = prompts_of("postmortem", reg)
+check("post-mortem: the whole report and the whole notes", "END OF THE REPORT" in sent and "END OF THE NOTES" in sent, len(sent))
+pid = this_cycle(reg, 2, "idea")[0]
+(C.pdir(pid, reg) / "SPEC.md").write_text(long("END OF THE SPECIFICATION", 40000))
+sent = prompts_of("moderate", reg)
+check("moderators: the whole specification of each proposal", "END OF THE SPECIFICATION" in sent, len(sent))
+logged.clear()
+short = C.read(WS / "results" / this_cycle(reg, 1)[0] / "full_01" / "report.md", 5000)
+C.read(WS / "results" / this_cycle(reg, 1)[0] / "full_01" / "report.md", 5000)
+check("a document that is still cut is named in the log, once",
+      len(short) < 5100 and sum("only the first 5000 are passed on" in m for m in logged) == 1, logged)
+
 finish(tmp)

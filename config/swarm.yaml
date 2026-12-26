@@ -192,7 +192,7 @@ codelib:
   test_timeout_s: 600        # the library's tests run on the orchestrator host and must take seconds
 
 # Published methods reproduced as reference points in the first cycle (in addition
-# to the three hand-written baselines shipped with the harness).
+# to the four hand-written baselines shipped with the harness).
 bootstrap_reproductions:
   - "SCALPELS (Collier Cameron et al. 2021): time-domain projection of RVs onto CCF autocorrelation shape components"
   - "FIESTA / phi-ESTA (Zhao & Tinney 2020; Zhao et al. 2022): Fourier phase-spectrum decomposition of the CCF"
