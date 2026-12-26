@@ -11,8 +11,11 @@ ABOUT = ("Your corrected RVs against those of the best algorithm of each other a
 
 
 def compute(ep):
-    rows = []
-    for name, family, x in ep.others:
+    rows, others = [], list(ep.others)
+    comb = ep.covariate("comb_mean")
+    if others and comb is not None:
+        others.append(("mean of the comb-calibrated orders", "no correction", comb[1]))
+    for name, family, x in others:
         ok = np.isfinite(x) & np.isfinite(ep.corrected)
         if ok.sum() < 10 or np.std(x[ok]) == 0:
             continue

@@ -7,12 +7,13 @@ TITLE = "Correlation with observing conditions and activity indicators"
 ABOUT = ("Correlation of the corrected RVs with quantities that a good correction leaves no trace of, and "
          "the least-squares slope. The last column is the same correlation for the pipeline RVs: a "
          "correction should weaken the correlations with activity indicators (FWHM, bisector, Ca II H&K, "
-         "H-alpha) and with the blue-minus-red RV difference, in which a planet cancels, without creating "
+         "H-alpha) and with the blue-minus-red RV differences, in which a planet cancels (that of all orders "
+         "contains the steps of the calibration changes, that of the comb-calibrated orders does not), without creating "
          "correlations with observing geometry (barycentric correction, zenith "
          "angle, airmass, hour angle) or water vapour.")
 
 KEYS = ["barycentric_correction", "solar_zenith", "solar_airmass", "hour_angle", "water_vapour",
-        "fwhm", "bisector", "ca_hk", "h_alpha", "blue_minus_red"]
+        "fwhm", "bisector", "ca_hk", "h_alpha", "blue_minus_red", "comb_blue_minus_red"]
 
 
 def compute(ep):

@@ -28,7 +28,9 @@ def compute(ep):
     return [
         {"header": ["scatter (m/s)", "corrected", "pipeline"],
          "rows": [["RMS, all epochs", rms(ep.corrected), rms(ep.pipeline)],
-                  ["RMS after subtracting each year's mean", rms(c), rms(p)]]},
+                  ["RMS after subtracting each year's mean", rms(c), rms(p)],
+                  ["RMS after subtracting each calibration period's mean",
+                   rms(ep.within_periods(ep.corrected)), rms(ep.within_periods(ep.pipeline))]]},
         {"header": ["quantity, each year's mean subtracted", "Pearson r (corrected)", "Spearman rho (corrected)",
                     "Pearson r (pipeline)"],
          "rows": rows,

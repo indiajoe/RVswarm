@@ -6,7 +6,7 @@ ABOUT = ("From days with at least two spectra: the change per unit of airmass, a
          "both. The Sun changes little within a day, so a slope comes mainly from the atmosphere. For the indicators it "
          "says how much an uncorrected indicator would carry of it into an algorithm that uses it; their rows are "
          "the same in every report.")
-KEYS = ["blue_minus_red", "fwhm", "bisector", "ca_hk", "h_alpha"]
+KEYS = ["blue_minus_red", "comb_blue_minus_red", "fwhm", "bisector", "ca_hk", "h_alpha"]
 
 
 def compute(ep):

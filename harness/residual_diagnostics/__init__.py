@@ -46,6 +46,10 @@ from .. import l2io, score
 C_MS = 299_792_458.0
 KITT_PEAK_LON_DEG = -111.600          # WIYN / NEID, east positive
 HERE = Path(__file__).resolve().parent
+# The two changes of the wavelength calibration (BJD, in gaps of the data) and the first order (0-based) that is
+# calibrated with the laser comb throughout: docs/DATA_DESCRIPTION.md, "Changes of the wavelength calibration"
+CALIBRATION_CHANGES = (2459806.5, 2460584.5)
+COMB_FROM = 58
 MAX_ROWS = 40
 MAX_LABEL = 80
 
@@ -68,7 +72,8 @@ class Epochs:
       scalar(name)   -> any header scalar: FWHMMOD, BISMOD, ZENITH, WVAPOR, CCDTEMP, ENV* ...
       activity(name) -> any DRP activity index: CaIIHK, Ha06_1, NaI, CaIRT1 ...
       singles()      -> the same quantities for single spectra instead of epochs
-      within_years(x) -> x (one value per epoch) minus the mean of its calendar year
+      within_years(x), within_periods(x) -> x (one value per epoch) minus the mean of its calendar year or
+                        calibration period (`period`: 0, 1, 2, split at CALIBRATION_CHANGES)
     others: the best other algorithms, [(name, family, their corrected RVs per epoch)] (evaluate.best_others)
     """
 
@@ -100,6 +105,7 @@ class Epochs:
         self.t = self.jd - (self.jd[0] if self.n else 0.0)
         self.decimal_year = 2000.0 + (self.jd - 2451545.0) / 365.25
         self.day_of_year = np.floor((self.jd - 2451544.5) % 365.25) + 1
+        self.period = np.searchsorted(CALIBRATION_CHANGES, self.jd)
         self.others = [(name, family, self._bin(rv)) for name, family, rv in others]
 
     def _bin(self, x) -> np.ndarray:
@@ -125,12 +131,19 @@ class Epochs:
         s.corrected, s.pipeline = s._bin(self._c0), s._bin(self._be.rv[self._idx])
         return s
 
-    def within_years(self, x, min_epochs: int = 3) -> np.ndarray:
-        """x minus the mean of its calendar year; NaN in years with fewer epochs (their mean would be mostly
-        their own noise)."""
-        x, year = np.array(x, dtype=float), np.floor(self.decimal_year).astype(int)
-        for y in np.unique(year):
-            m = year == y
+    def within_years(self, x) -> np.ndarray:
+        return self._within(x, np.floor(self.decimal_year).astype(int))
+
+    def within_periods(self, x) -> np.ndarray:
+        return self._within(x, self.period)
+
+    @staticmethod
+    def _within(x, group, min_epochs: int = 3) -> np.ndarray:
+        """x minus the mean of its group; NaN in groups with fewer epochs (their mean would be mostly their own
+        noise)."""
+        x = np.array(x, dtype=float)
+        for g in np.unique(group):
+            m = group == g
             enough = np.count_nonzero(m) >= min_epochs and np.isfinite(x[m]).any()
             x[m] = x[m] - np.nanmean(x[m]) if enough else np.nan
         return x
@@ -196,22 +209,45 @@ def _hour_angle(ep: Epochs):
     return ep._bin((h + 12.0) % 24.0 - 12.0)
 
 
-def _blue_minus_red(ep: Epochs):
-    """Median RV change of the orders below 5300 A minus that of the orders above. A planet moves both alike, so
-    it cancels. Orders without a CCF (0.0 or NaN in the DRP files) are left out."""
+def _orders(ep: Epochs):
+    """(order_rv of the spectra minus each order's mean, orders with a value in 95 % of them, their centres in A), or
+    None. Orders without a CCF have 0.0 or NaN in the DRP files."""
     o = getattr(ep._be, "order_rv", None)
     if o is None:
         return None
     o = np.array(o[ep._idx], dtype=float)
     o[o == 0.0] = np.nan
     use = np.isfinite(o).mean(axis=0) >= 0.95
-    blue = 613000.0 / (l2io.ORDER_MAX - np.arange(o.shape[1])) < 5300.0       # order m is centred near 613000/m A
-    if (use & blue).sum() < 5 or (use & ~blue).sum() < 5:
-        return None
-    with warnings.catch_warnings():
+    with warnings.catch_warnings():                              # orders without a CCF have no mean
         warnings.simplefilter("ignore", RuntimeWarning)
         d = o - np.nanmean(o, axis=0)
-        return ep._bin(np.nanmedian(d[:, use & blue], axis=1) - np.nanmedian(d[:, use & ~blue], axis=1))
+    return d, use, 613000.0 / (l2io.ORDER_MAX - np.arange(o.shape[1]))                            # order m: 613000/m A
+
+
+def _blue_minus_red(ep: Epochs, first: int = 0, split: float = 5300.0):
+    """Median RV change of the orders from index `first` on below `split` minus that of the orders above. A planet
+    moves both alike, so it cancels."""
+    x = _orders(ep)
+    if x is None:
+        return None
+    d, use, lam = x
+    use = use & (np.arange(use.size) >= first)
+    if (use & (lam < split)).sum() < 5 or (use & (lam >= split)).sum() < 5:
+        return None
+    return ep._bin(np.nanmedian(d[:, use & (lam < split)], axis=1) - np.nanmedian(d[:, use & (lam >= split)], axis=1))
+
+
+def _comb_mean(ep: Epochs):
+    """Mean RV of the comb-calibrated orders, weighted by their scatter between consecutive spectra against the other
+    orders (as in baselines/baseline_comb_decorr)."""
+    x = _orders(ep)
+    if x is None or (x[1][COMB_FROM:]).sum() < 5:
+        return None
+    d = x[0][:, COMB_FROM:][:, x[1][COMB_FROM:]]
+    r = np.diff(d - np.nanmedian(d, axis=1)[:, None], axis=0)
+    s = 1.4826 * np.nanmedian(np.abs(r - np.nanmedian(r, axis=0)), axis=0) / np.sqrt(2.0)
+    w = np.isfinite(d) / (s ** 2 + 0.3 ** 2)
+    return ep._bin(np.sum(np.where(np.isfinite(d), d, 0.0) * w, axis=1) / np.sum(w, axis=1))
 
 
 def _act(name):
@@ -232,7 +268,11 @@ COVARIATES = {
     "bisector": ("CCF bisector span (BISMOD, km/s)", _sc("BISMOD")),
     "ca_hk": ("Ca II H&K index (CaIIHK)", _act("CaIIHK")),
     "h_alpha": ("H-alpha index (Ha06_1)", _act("Ha06_1")),
-    "blue_minus_red": ("blue-minus-red order RV (split at 5300 A, m/s)", _blue_minus_red),
+    "blue_minus_red": ("blue-minus-red RV, all orders (5300 A; calibration steps, m/s)", _blue_minus_red),
+    "comb_blue_minus_red": ("blue-minus-red RV, comb-calibrated orders (6500 A, m/s)",
+                            lambda ep: _blue_minus_red(ep, COMB_FROM, 6500.0)),
+    "comb_mean": ("mean RV of the comb-calibrated orders (m/s)", _comb_mean),
+    "drift": ("instrument drift removed by the DRP (DRIFTRV0, m/s)", _sc("DRIFTRV0")),
     # not over all epochs: the S/N falls steadily over the years and would stand in for time
     "snr": ("S/N (EXTSNR, single frame)", _sc("EXTSNR")),
 }

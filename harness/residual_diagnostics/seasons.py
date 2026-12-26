@@ -1,12 +1,13 @@
-"""Residuals grouped by season and by calendar year."""
+"""Residuals grouped by season, calendar year and calibration period."""
 import numpy as np
 
-TITLE = "Residuals by season and by year"
+TITLE = "Residuals by season, year and calibration period"
 ABOUT = ("First table: mean and RMS of the RVs per meteorological season (all years together). A seasonal pattern "
          "in the mean points to something that follows the Earth's orbit (barycentric frame, line widths through the "
          "Sun's apparent rotation, tellurics). Second table: RMS of the RVs in each calendar year, next to the "
          "yearly means of the activity index and the line width, which follow the activity cycle or show changes of "
-         "the instrument. The yearly mean RVs are not published.")
+         "the instrument. Third table: RMS in each calibration period (split at the two documented changes of the "
+         "wavelength calibration). The mean RVs of years and periods are not published.")
 
 
 def _row(label, m, ep):
@@ -39,6 +40,11 @@ def compute(ep):
             continue
         yearly.append([str(y), int(m.sum()), float(np.std(ep.corrected[m])), float(np.std(ep.pipeline[m]))]
                       + [None if x is None or not np.isfinite(x[m]).any() else float(np.nanmean(x[m])) for x in columns])
+    periods = []
+    for k, label in enumerate(("until summer 2022", "until winter 2024/25", "since then")):
+        m = ep.period == k
+        rms = [float(np.std(x[m])) for x in (ep.corrected, ep.pipeline)] if m.sum() >= 3 else [None, None]
+        periods.append([label, int(m.sum())] + rms)
     return [
         {"header": ["season", "n", "corrected mean (m/s)", "corrected RMS (m/s)",
                     "pipeline mean (m/s)", "pipeline RMS (m/s)"],
@@ -48,4 +54,6 @@ def compute(ep):
                     "CCF FWHM (m/s from the mean)"],
          "rows": yearly,
          "note": "RMS about the year's own mean."},
+        {"header": ["calibration period", "n", "corrected RMS (m/s)", "pipeline RMS (m/s)"], "rows": periods,
+         "note": "RMS about the period's own mean."},
     ]

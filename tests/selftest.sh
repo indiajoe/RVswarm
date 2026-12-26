@@ -16,6 +16,7 @@ check() {  # name  expected_gate(True/False/audit)  alg_dir
 check honest_pipeline      True  baselines/baseline_pipeline
 check indicator_decorr     True  baselines/baseline_indicator_decorr
 check ccf_acf_pca          True  baselines/baseline_ccf_acf_pca
+check comb_decorr          True  baselines/baseline_comb_decorr
 check canary_constant      False baselines/canary_constant
 check canary_time_smoother False baselines/canary_time_smoother
 check canary_drop_half     False baselines/canary_drop_half
@@ -154,7 +155,7 @@ problems = [w for w, bad in (
     ("yearly means of the indices", float(years["rows"][0][4]) > float(years["rows"][-1][4])),
     ("S/N over the years", any("S/N" in h for h in years["header"]) or any("S/N" in r[0] for r in e["conditions"]["tables"][0]["rows"])
      or not any("S/N" in r[0] for r in e["within_years"]["tables"][1]["rows"])),
-    ("periods left in the RVs", any(re.search("period|amplitude", " ".join(h for tb in s["tables"] for h in tb["header"])) for s in e.values())
+    ("periods left in the RVs", any(re.search(r"period \(|periodicit|amplitude", " ".join(h for tb in s["tables"] for h in tb["header"])) for s in e.values())
      or len(e["timescales"]["tables"]) != 1),
     ("blue-minus-red", not any("blue-minus-red" in r[0] for r in e["conditions"]["tables"][0]["rows"])
      or np.corrcoef(ep.covariate("blue_minus_red")[1], ep._bin(tint))[0, 1] < 0.98),
@@ -176,16 +177,26 @@ from harness import config, evaluate
 from harness.residual_diagnostics import Epochs, run_all
 rng = np.random.default_rng(2)
 n = 400                                                      # 200 days in a row with two spectra each
-day = np.repeat(2459250 + np.arange(n // 2), 2)
+day = np.repeat(2459706 + np.arange(n // 2), 2)              # the first calibration change after 100 of them
 zen = rng.uniform(20.0, 65.0, n)
 air = 1.0 / (np.cos(np.radians(zen)) + 0.50572 * (96.07995 - zen) ** -1.6364)
 fast = np.repeat(rng.normal(0, 1.0, n // 2), 2)              # a new value every day, also in the line width
 rv = fast + 0.8 * air + rng.normal(0, 0.05, n)
-be = SimpleNamespace(day=day, time=day + np.tile([0.20, 0.27], n // 2), rv=rv, rv_err=np.full(n, 0.06), scal_names=["FWHMMOD", "ZENITH"],
-                     scalars=np.column_stack([7.07 + 0.002 * fast - 0.0005 * air + rng.normal(0, 1e-5, n), zen]), act_names=[], act_val=np.zeros((n, 0)))
+drift = rng.normal(0, 1.0, n)
+drift[17] = -96.0                                            # a bad header value, as there is one in the real data
+be = SimpleNamespace(day=day, time=day + np.tile([0.20, 0.27], n // 2), rv=rv, rv_err=np.full(n, 0.06), scal_names=["FWHMMOD", "ZENITH", "DRIFTRV0"],
+                     scalars=np.column_stack([7.07 + 0.002 * fast - 0.0005 * air + rng.normal(0, 1e-5, n), zen, drift]), act_names=[], act_val=np.zeros((n, 0)))
+tint, order = rng.normal(0, 1.0, n), np.arange(122)          # a colour term in the comb-calibrated orders; the others step at the change
+after = day + 0.2 > 2459806.5
+be.order_rv = (-600.0 + rv[:, None] + np.outer(tint, np.where(order < 58, 0.0, np.where(order < 79, 0.5, -0.5)))
+               + np.outer(after, np.where(order < 58, 8.0, 0.0)) + rng.normal(0, 0.1, (n, 122)))
 other = [("c001_P01", "F01", rv + rng.normal(0, 0.01, n)), ("c001_P02", "F02", rng.normal(0, 1.0, n))]
-e = {x["name"]: x for x in run_all(Epochs(be, np.arange(n), rv, others=other), config.load())}
+ep = Epochs(be, np.arange(n), rv + 3.0 * after, others=other)   # an algorithm that leaves a step of 3 m/s
+e = {x["name"]: x for x in run_all(ep, config.load())}
 row = lambda name, k=0: {r[0]: [float(v) if v != "-" else None for v in r[1:]] for r in e[name]["tables"][k]["rows"]}
+per, rms, cond = row("seasons", 2), row("within_years"), row("conditions")
+c = ep.corrected
+want = [np.std(c[ep.period == k]) for k in (0, 1)]
 d2d, wd, sim, sf = row("day_to_day"), row("within_day"), list(row("similarity").values()), row("timescales")
 # best_others: the best per family with a passed gate, the baselines, never itself, a canary or the pipeline
 root = Path(sys.argv[1])
@@ -199,15 +210,22 @@ for a, fam, eff, gate in (("c001_P01", "F01", 1.5, True), ("c001_P02", "F01", 1.
     np.savez(config.STATE / "run_cache" / a / "k2.npz", source="sealed_01", rv_clean=np.zeros(9))
 best = evaluate.best_others("c001_P05", 7)
 problems = [w for w, bad in (
-    ("day to day", not d2d["change of CCF FWHM (FWHMMOD, km/s)"][0] > 0.9),
+    ("day to day", not d2d["change of CCF FWHM (FWHMMOD, km/s)"][0] > 0.85 or not {f"change of {ep.covariate(k)[0]}" for k in ("solar_airmass", "drift")} <= set(d2d)
+     or abs(d2d["change of instrument drift removed by the DRP (DRIFTRV0, m/s)"][0]) > 0.3),
     ("within a day", abs(wd["corrected RV (m/s)"][0] - 0.8) > 0.05 or not wd["corrected RV (m/s)"][1] > 10
-     or abs(wd["CCF FWHM (FWHMMOD, km/s)"][0] + 0.0005) > 0.00002 or len(wd) != 3),
-    ("similarity", not (sim[0][1] > 0.99 and abs(sim[1][1]) < 0.25 and sim[0][3] > sim[1][3])),
+     or abs(wd["CCF FWHM (FWHMMOD, km/s)"][0] + 0.0005) > 0.00002 or len(wd) != 5),
+    ("similarity", abs(sim[0][1] - np.corrcoef(c, ep.pipeline)[0, 1]) > 0.01 or abs(sim[1][1]) > 0.25 or len(sim) != 3
+     or not 0.9 < sim[2][0] / np.std(ep.pipeline) < 1.15),             # the last row: the mean of the comb-calibrated orders
+    ("calibration periods", [v[0] for v in per.values()] != [101, 99, 0] or np.max(np.abs(np.array([v[1] for v in list(per.values())[:2]]) - want)) > 0.01
+     or abs(rms["RMS after subtracting each calibration period's mean"][0] - np.sqrt(np.mean(np.square(want)))) > 0.01
+     or not rms["RMS, all epochs"][0] > 1.5 * rms["RMS after subtracting each calibration period's mean"][0]),
+    ("colour of the comb-calibrated orders", abs(np.corrcoef(ep.covariate("comb_blue_minus_red")[1], ep._bin(tint))[0, 1]) < 0.98
+     or np.ptp([np.mean(ep.covariate("blue_minus_red")[1][ep.period == k]) for k in (0, 1)]) < 5 or len(cond) < 4),
     ("lags of single days", [sf[k][0] for k in ("1 d", "2 d", "3 d")] != [199, 198, 197]),
     ("the best others", [(a, f, v[0]) for a, f, v in best] != [("c001_P02", "F01", 1.2), ("c001_P04", "F03", 1.4), ("baseline_x", "baseline", 2.0)]),
     ("a table failed", any(x.get("error") for x in e.values()))) if bad]
 if problems:
-    print("residual diagnostics, wrong:", problems, d2d, wd, sim, sf, best)
+    print("residual diagnostics, wrong:", problems, d2d, wd, sim, sf, best, per, rms, want)
 sys.exit(1 if problems else 0)
 PYCHECK
 then echo "ok    residual_diagnostics_new_tables"; else echo "FAIL  residual_diagnostics_new_tables"; fail=1; fi
